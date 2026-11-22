@@ -80,7 +80,9 @@ Limitations
 
 - **Without a `<snapshots>` policy, a node replays the whole Raft log on restart.** Recovery time and archive size
   grow with the history the archive holds, so it suits a deployment whose archive is reset between runs. With a
-  policy, each node purges its queues' history below its newest restart-safe cut
+  policy, each node purges its queues' history below its newest restart-safe cut, so the snapshot files become
+  the only copy of an application's state: every consumer of a snapshotted queue must restart from one, which
+  only an `Application` or `Gateway` writes, and a `Consumer` on such a queue is halted
   ([design](doc/architecture/snapshot.md#10-cluster-snapshots)).
 - **The Raft log is trimmed only with a `<snapshots>` policy.** Aeron's open-source release trims nothing; each
   member trims its own log below its two newest restart-safe snapshots, and `clusterctl trim-log` asks it to.
