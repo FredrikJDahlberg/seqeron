@@ -14,7 +14,7 @@ a distinct namespace so one include path
 covers all of them:
 
 - `sbe-frame.xml` (schema 210) — the nine top-level templates, their four header composites, and the
-  thirteen submitted **system** payloads (`SystemFrame`'s `systemEventType` table). No system message carries
+  fourteen submitted **system** payloads (`SystemFrame`'s `systemEventType` table). No system message carries
   a `header` field — the frame's is the only one. Seqeron's own, and the only thing this tier decodes.
 - `sbe-replay.xml` (schema 212) — the three **replay control** messages, node-local between a
   `ReplayerService` and its co-located app replicas, never sequenced and never recorded.

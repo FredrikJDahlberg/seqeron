@@ -329,6 +329,11 @@ final class Session implements AutoCloseable {
         return pending.size() > 0;
     }
 
+    /** The cluster session the sender holds. */
+    long clusterSessionId() {
+        return sender.clusterSessionId();
+    }
+
     boolean isCaughtUp() {
         return receiver.isCaughtUp();
     }

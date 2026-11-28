@@ -4,6 +4,7 @@ using Adaptive.Agrona.Concurrent;
 using Org.Limitless.Seqeron.Protocol;
 using Org.Limitless.Seqeron.Replayer.Client;
 using Xunit;
+using Frame = Org.Limitless.Seqeron.Sbe.Frame;
 
 namespace Org.Limitless.Seqeron.Sequencer.Client;
 
@@ -425,6 +426,42 @@ public class PendingSendsTest
         Assert.Equal(2, _pending.Settled);
         Arrive(Own, 2);
         Assert.Equal(3, _pending.Settled);
+    }
+
+    [Fact(DisplayName =
+              "an ApplicationStarted pending at a LeadershipChanged is dropped, and the frames behind it are resent")]
+    public void AnApplicationStartedIsDroppedAtALeadershipChange()
+    {
+        var sender = new FakeSender(2);
+        TrackApplicationStarted(Own, 1);
+        Send(Own, 1, 2);
+        _pending.OnLeadershipChanged(2);
+        Assert.Equal(1, _pending.Count);
+        _pending.OnNewLeader(2);
+        Assert.Equal(1, _pending.ResendMissing(sender));
+        Assert.Equal(1, _pending.Count);
+        Arrive(Own, 2);
+        Assert.Equal(0, _pending.Count);
+        Assert.False(_pending.IsFaulted);
+    }
+
+    [Fact(DisplayName = "an ApplicationStarted missing with its closed session is dropped, not resent")]
+    public void AnApplicationStartedMissingWithItsSessionIsDropped()
+    {
+        var sender = new FakeSender(1) { Session = Own + 1 };
+        TrackApplicationStarted(Own, 1);
+        SessionClosed(Own);
+        Assert.Equal(0, _pending.ResendMissing(sender));
+        Assert.Equal(0, _pending.Count);
+    }
+
+    private void TrackApplicationStarted(long session, long term)
+    {
+        var started = new UnsafeBuffer(new byte[Frame.ApplicationStarted.BlockLength]);
+        _pending.Track(_frame,
+                       _envelope.Wrap(_frame, 1, 2, session, SystemFrame.ApplicationStarted, started,
+                                      Frame.ApplicationStarted.BlockLength),
+                       session, term);
     }
 
     // Tracks application frame n as placed on session, stamped term.

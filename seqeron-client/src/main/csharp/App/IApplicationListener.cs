@@ -17,8 +17,9 @@ public interface IApplicationListener
     /// leads, or off the cluster caught up alone — false when it may not. <b>Every leadership change closes an open
     /// gate</b>, so false is where <see cref="OutstandingWork{TWork}.OnNotLeader"/> belongs: a reply this node
     /// submitted during the election may have gone with it, and the next opening dispatches it again. That opening
-    /// waits until every frame this replica sent is on the queue, so a reply that did land is never dispatched again.
-    /// False also comes before <see cref="OnFenced"/> when this replica fences with its gate open.
+    /// waits until this replica's <c>ApplicationStarted</c> is on the queue, behind everything the application's
+    /// earlier sessions had sequenced, so a reply that did land is never dispatched again. False also comes before
+    /// <see cref="OnFenced"/> when this replica fences with its gate open.
     /// </summary>
     void OnLeadershipChanged(bool leading);
 

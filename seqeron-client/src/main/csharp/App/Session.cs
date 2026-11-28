@@ -317,6 +317,9 @@ internal sealed class Session : IDisposable
     /// <summary>Whether any frame this instance sent is not yet on its queue.</summary>
     internal bool HasPending => _pending.Count > 0;
 
+    /// <summary>The cluster session the sender holds.</summary>
+    internal long ClusterSessionId => _sender.ClusterSessionId;
+
     internal bool IsCaughtUp => _receiver.IsCaughtUp;
 
     internal bool IsFenced => _fenced;

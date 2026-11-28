@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.IdleStrategy;
+import org.agrona.concurrent.UnsafeBuffer;
 import org.limitless.seqeron.protocol.PortLayout;
 import org.limitless.seqeron.protocol.Publish;
 import org.limitless.seqeron.protocol.ReplayProtocol;
@@ -16,6 +17,8 @@ import org.limitless.seqeron.protocol.SystemFrame;
 import org.limitless.seqeron.replayer.client.SequencedEvent;
 import org.limitless.seqeron.replayer.client.SnapshotStore;
 import org.limitless.seqeron.sbe.frame.ApplicationRegisteredDecoder;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedDecoder;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder;
 import org.limitless.seqeron.sbe.frame.MessageHeaderDecoder;
 import org.limitless.seqeron.sbe.frame.SnapshotEndDecoder;
 import org.limitless.seqeron.sbe.frame.SnapshotStartedDecoder;
@@ -69,9 +72,9 @@ public final class Application implements AutoCloseable {
          * its own node leads, or off the cluster caught up alone — false when it may not. <b>Every
          * leadership change closes an open gate</b>, so false is where {@link OutstandingWork#onNotLeader()}
          * belongs: a reply this node submitted during the election may have gone with it, and the next opening
-         * dispatches it again. That opening waits until every frame this replica sent is on the queue, so a reply
-         * that did land is never dispatched again. False also comes before {@link #onFenced} when this replica fences
-         * with its gate open.
+         * dispatches it again. That opening waits until this replica's {@code ApplicationStarted} is on the queue,
+         * behind everything the application's earlier sessions had sequenced, so a reply that did land is never
+         * dispatched again. False also comes before {@link #onFenced} when this replica fences with its gate open.
          */
         void onLeadershipChanged(boolean leading);
 
@@ -96,6 +99,9 @@ public final class Application implements AutoCloseable {
 
     private final Session session;
     private final LeaderGate gate;
+    private final ApplicationBinding binding;
+    private final ApplicationStartedEncoder startedEncoder = new ApplicationStartedEncoder();
+    private final UnsafeBuffer startedBody = new UnsafeBuffer(new byte[ApplicationStartedEncoder.BLOCK_LENGTH]);
     private final Listener listener;
     private final SnapshotTaker snapshots;
     private final SnapshotFrames snapshotFrames;
@@ -130,6 +136,7 @@ public final class Application implements AutoCloseable {
         this.egressChannel = builder.egressChannel;
         this.ingressEndpoints = builder.ingressEndpoints;
         this.gate = new LeaderGate(builder.memberId, builder.offCluster);
+        this.binding = new ApplicationBinding(builder.memberId, builder.offCluster);
         final SnapshotStore store =
             builder.snapshotListener == null ? null : new SnapshotStore(builder.snapshotDirectory);
         this.snapshots = new SnapshotTaker(builder.snapshotListener, store, this::keepAlive);
@@ -172,11 +179,18 @@ public final class Application implements AutoCloseable {
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
-        // It opens only once every own frame is on the queue, so a reply in flight or resent is seen before the opening
-        // could dispatch it again (doc/records/plans/open-issues-plan.md, 2.3, step 3).
-        final boolean drained = gate.isOpen() || !session.hasPending();
+        // It opens only once this replica's ApplicationStarted is on the queue (S-10).
+        final long clusterSession = session.clusterSessionId();
+        final long term = session.leadershipTermId();
+        final boolean live = session.isCaughtUp() && session.hasSession();
+        if (!gate.isOpen() && !session.hasPending() &&
+            binding.shouldStart(live && (offCluster || session.currentLeaderMemberId() == memberId), clusterSession,
+                                term)) {
+            work += sendStarted(clusterSession, term);
+        }
         final LeaderGate.Transition transition =
-            gate.update(session.isCaughtUp() && session.hasSession() && drained, session.currentLeaderMemberId());
+            gate.update(live && !binding.isTakenOver() && (gate.isOpen() || binding.isBound(clusterSession, term)),
+                        session.currentLeaderMemberId());
         if (transition != LeaderGate.Transition.NONE) {
             listener.onLeadershipChanged(transition == LeaderGate.Transition.OPENED);
             work++;
@@ -271,6 +285,20 @@ public final class Application implements AutoCloseable {
         session.keepAlive();
     }
 
+    /** Submits this replica's {@code ApplicationStarted}, which binds its session to the application once sequenced. */
+    private int sendStarted(final long clusterSession, final long term) {
+        startedEncoder.wrap(startedBody, 0)
+            .applicationSourceId(sourceId)
+            .memberId(offCluster ? -1 : memberId)
+            .leadershipTermId(term);
+        if (session.publishSystem(sourceId, NO_CONNECTION, SystemFrame.APPLICATION_STARTED, startedBody,
+                                  ApplicationStartedEncoder.BLOCK_LENGTH) != Publish.PUBLISHED) {
+            return 0;
+        }
+        binding.onStartSent(clusterSession);
+        return 1;
+    }
+
     /** A shut gate declines rather than submits: only the leading replica's copy of the work is the one sent. */
     private Publish submit(final int frameSourceId, final int connectionId, final int groupMask, final int payloadId,
                            final DirectBuffer payload, final int offset, final int length) {
@@ -283,6 +311,7 @@ public final class Application implements AutoCloseable {
     /** What comes off the queue, and the one frame the gate is driven by. */
     private final class SessionDispatch implements Session.Dispatch {
         private final ApplicationRegisteredDecoder row = new ApplicationRegisteredDecoder();
+        private final ApplicationStartedDecoder applicationStarted = new ApplicationStartedDecoder();
         private final SnapshotStartedDecoder started = new SnapshotStartedDecoder();
         private final SnapshotEndDecoder end = new SnapshotEndDecoder();
 
@@ -299,6 +328,16 @@ public final class Application implements AutoCloseable {
                          MessageHeaderDecoder.SCHEMA_VERSION);
                 if (row.applicationSourceId() == sourceId) {
                     snapshots.participating(row.snapshot() == 1);
+                }
+            }
+            case SystemFrame.APPLICATION_STARTED -> {
+                applicationStarted.wrap(event.buffer(), event.payloadOffset(), ApplicationStartedDecoder.BLOCK_LENGTH,
+                                        MessageHeaderDecoder.SCHEMA_VERSION);
+                if (applicationStarted.applicationSourceId() == sourceId &&
+                    binding.onApplicationStarted(event.sourceSessionId(), applicationStarted.leadershipTermId(),
+                                                 session.clusterSessionId())) {
+                    session.discardUnconfirmed("cluster session " + event.sourceSessionId() + " took application " +
+                                               sourceId + " at clusterSeqNo " + event.clusterSeqNo());
                 }
             }
             case SystemFrame.SNAPSHOT_STARTED -> {
@@ -336,6 +375,7 @@ public final class Application implements AutoCloseable {
         @Override
         public void onLeadershipChanged() {
             gate.onLeadershipChanged();
+            binding.onLeadershipChanged(session.leadershipTermId(), session.currentLeaderMemberId());
             if (!offCluster && session.currentLeaderMemberId() != memberId) {
                 snapshots.stopPublishing();
             }

@@ -36,18 +36,16 @@ import org.limitless.seqeron.sequencer.client.ClusterStreamSender;
 import org.limitless.seqeron.sequencer.client.IngressPublisher;
 
 /**
- * Duplicates a producer's frames can suffer today across a failover or a restart
- * (doc/records/plans/open-issues-plan.md, 2.3, cases 2 to 4). Each leaves a frame appended on the leader and
- * uncommitted, by cutting the leader off, and then lets the next writer act before that frame's fate is known. Each
- * fails until its fix lands, so they run only with
- * {@code -PknownDuplicates}.
+ * Duplicates a producer's frames could suffer across a failover or a restart (doc/records/plans/open-issues-plan.md,
+ * 2.3, cases 2 to 4). Each leaves a frame appended on the leader and uncommitted, by cutting the leader off, and then
+ * gives the next writer the chance to act before that frame's fate is known. The gateway's case fails until its fix
+ * lands, so only {@code -PknownDuplicates} runs it.
  *
  * <p>A restarted process is modelled by a successor started, and connected, before the cut and left idle until its
  * predecessor closes: while the leader commits nothing, no new session could open. It knows nothing its predecessor
  * sent, as a restarted process would not.
  */
 @ExtendWith(InterruptingTestCallback.class)
-@EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
 class ExactlyOnceIngressTest {
     private static final int APP_SOURCE_ID = 30;
     private static final int GATEWAY_ID = 1;
@@ -60,6 +58,8 @@ class ExactlyOnceIngressTest {
     private static final long TIMEOUT_MS = 30_000;
     /** Long enough for a frame sent over local UDP to reach the leader. */
     private static final long SEND_MS = 500;
+    /** Long enough for a successor to catch up and act, which it must not do before its predecessor's frame lands. */
+    private static final long ACT_MS = 3_000;
     /** How long to keep reading once the frames have settled, for a duplicate that comes late. */
     private static final long QUIET_MS = 5_000;
 
@@ -123,7 +123,8 @@ class ExactlyOnceIngressTest {
         replicas[leader].close();
         replicas[leader] = successor;
         successor.dispatching = true;
-        drive(() -> successor.work.isDispatched(request), replicas);
+        final long actUntil = System.currentTimeMillis() + ACT_MS;
+        drive(() -> System.currentTimeMillis() >= actUntil, replicas);
         cluster.cutAllButConsensus(leader, false);
         drive(() -> successor.work.size() == 0 && replies.containsKey(request), replicas);
         quiet(replicas);
@@ -133,6 +134,7 @@ class ExactlyOnceIngressTest {
 
     @Test
     @InterruptAfter(120)
+    @EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
     void aRestartedGatewayServesOnlyOnceItsPredecessorsFramesAreOnItsQueue() {
         cluster.withGateway(GATEWAY_ID, GATEWAY_SOURCE_ID, GATEWAY_NAME, true);
         cluster.startAll();

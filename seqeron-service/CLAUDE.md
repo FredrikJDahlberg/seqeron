@@ -146,9 +146,10 @@ and unit-tested the way `Sequencer` and `QueueEmitter` are — resolves off its 
 sections are the complete producer view of a deployment: `<gateways>` (the elected pairs),
 `<applications>` (the co-located, leader-gated kind, `sourceId` required so every producer sits in spec
 §5's one id space), and `<protocols>` (`PayloadIdRegistered` rows naming each `payloadId`). **Only the
-first is acted on**: `GatewayRegistered.remaining` counts down to 0 on the gateway section's last row, and
-that row is the sequencer's completeness edge — it synthesizes the bootstrap `GatewayActive` per logical
-gateway behind it. The application and protocol rows follow it, carry no countdown, and are labelling for
-`SbeLogPrinter`: decoded by nothing, gating nothing. An optional `<snapshots>` element comes last, as one
-`SnapshotPolicyRegistered` the sequencer does act on: it turns application snapshot rounds on (spec §7.3,
+first builds an election**: `GatewayRegistered.remaining` counts down to 0 on the gateway section's last row,
+and that row is the sequencer's completeness edge — it synthesizes the bootstrap `GatewayActive` per logical
+gateway behind it. The application and protocol rows follow it and carry no countdown. An application row
+fixes its source's group (S-8) and is what an `ApplicationStarted` must name to bind a replica's session
+(S-10); a protocol row is labelling for `SbeLogPrinter`, decoded by nothing. An optional `<snapshots>` element
+comes last, as one `SnapshotPolicyRegistered` the sequencer does act on: it turns application snapshot rounds on (spec §7.3,
 `doc/architecture/snapshot.md`).

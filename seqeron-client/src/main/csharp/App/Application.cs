@@ -46,6 +46,10 @@ public sealed class Application : IDisposable
 
     private readonly Session _session;
     private readonly LeaderGate _gate;
+    private readonly ApplicationBinding _binding;
+    private readonly UnsafeBuffer _startedBody = new UnsafeBuffer(new byte[Frame.ApplicationStarted.BlockLength]);
+    private readonly SbeBuffer _startedView = new SbeBuffer();
+    private readonly Frame.ApplicationStarted _startedEncoder = new Frame.ApplicationStarted();
     private readonly IApplicationListener _listener;
     private readonly SnapshotTaker _snapshots;
     private readonly SnapshotFrames _snapshotFrames;
@@ -92,6 +96,8 @@ public sealed class Application : IDisposable
         _ingressEndpoints = options.IngressEndpoints;
         _stagingBuffer = new UnsafeBuffer(_staging);
         _gate = new LeaderGate(options.MemberId, options.OffCluster);
+        _binding = new ApplicationBinding(options.MemberId, options.OffCluster);
+        SbeBuffers.Wrap(_startedView, _startedBody, 0, _startedBody.Capacity);
         SnapshotStore store = options.Snapshots == null ? null : new SnapshotStore(options.Snapshots.Directory);
         _snapshots = new SnapshotTaker(options.Snapshots?.Listener, store, KeepAlive);
         _session = new Session(options.ClientId, options.Tuning.PendingCapacity, options.Tuning.QueueStallTimeoutMs,
@@ -138,11 +144,19 @@ public sealed class Application : IDisposable
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
-        // It opens only once every own frame is on the queue, so a reply in flight or resent is seen before the opening
-        // could dispatch it again (doc/records/plans/open-issues-plan.md, 2.3, step 3).
-        bool drained = _gate.IsOpen || !_session.HasPending;
+        // It opens only once this replica's ApplicationStarted is on the queue (S-10).
+        long clusterSession = _session.ClusterSessionId;
+        long term = _session.LeadershipTermId;
+        bool live = _session.IsCaughtUp && _session.HasSession;
+        if (!_gate.IsOpen && !_session.HasPending &&
+            _binding.ShouldStart(live && (_offCluster || _session.CurrentLeaderMemberId == _memberId), clusterSession,
+                                 term))
+        {
+            work += SendStarted(clusterSession, term);
+        }
         LeaderGate.Transition transition =
-            _gate.Update(_session.IsCaughtUp && _session.HasSession && drained, _session.CurrentLeaderMemberId);
+            _gate.Update(live && !_binding.IsTakenOver && (_gate.IsOpen || _binding.IsBound(clusterSession, term)),
+                         _session.CurrentLeaderMemberId);
         if (transition != LeaderGate.Transition.None)
         {
             _listener.OnLeadershipChanged(transition == LeaderGate.Transition.Opened);
@@ -266,6 +280,22 @@ public sealed class Application : IDisposable
         _session.KeepAlive();
     }
 
+    // Submits this replica's ApplicationStarted, which binds its session to the application once sequenced.
+    private int SendStarted(long clusterSession, long term)
+    {
+        _startedEncoder.WrapForEncode(_startedView, 0);
+        _startedEncoder.ApplicationSourceId = _sourceId;
+        _startedEncoder.MemberId = _offCluster ? -1 : _memberId;
+        _startedEncoder.LeadershipTermId = term;
+        if (_session.PublishSystem(_sourceId, NoConnection, SystemFrame.ApplicationStarted, _startedBody,
+                                   Frame.ApplicationStarted.BlockLength) != Protocol.Publish.Published)
+        {
+            return 0;
+        }
+        _binding.OnStartSent(clusterSession);
+        return 1;
+    }
+
     // A shut gate declines rather than submits: only the leading replica's copy of the work is the one sent.
     private Publish Submit(int frameSourceId, int connectionId, ushort groupMask, int payloadId, IDirectBuffer payload,
                            int offset, int length)
@@ -304,6 +334,7 @@ public sealed class Application : IDisposable
         private readonly Application _app;
         private readonly SbeBuffer _view = new SbeBuffer();
         private readonly Frame.ApplicationRegistered _row = new Frame.ApplicationRegistered();
+        private readonly Frame.ApplicationStarted _applicationStarted = new Frame.ApplicationStarted();
         private readonly Frame.SnapshotStarted _started = new Frame.SnapshotStarted();
         private readonly Frame.SnapshotEnd _end = new Frame.SnapshotEnd();
 
@@ -326,6 +357,20 @@ public sealed class Application : IDisposable
                     if (_row.ApplicationSourceId == _app._sourceId)
                     {
                         _app._snapshots.SetParticipating(_row.Snapshot == 1);
+                    }
+                    break;
+                case SystemFrame.ApplicationStarted:
+                    Wrap(sequencedEvent);
+                    _applicationStarted.WrapForDecode(_view, 0, Frame.ApplicationStarted.BlockLength,
+                                                      Frame.MessageHeader.SbeSchemaVersion);
+                    if (_applicationStarted.ApplicationSourceId == _app._sourceId &&
+                        _app._binding.OnApplicationStarted(sequencedEvent.SourceSessionId,
+                                                           _applicationStarted.LeadershipTermId,
+                                                           _app._session.ClusterSessionId))
+                    {
+                        _app._session.DiscardUnconfirmed("cluster session " + sequencedEvent.SourceSessionId +
+                                                         " took application " + _app._sourceId + " at clusterSeqNo " +
+                                                         sequencedEvent.ClusterSeqNo);
                     }
                     break;
                 case SystemFrame.SnapshotStarted:
@@ -368,6 +413,7 @@ public sealed class Application : IDisposable
         public void OnLeadershipChanged()
         {
             _app._gate.OnLeadershipChanged();
+            _app._binding.OnLeadershipChanged(_app._session.LeadershipTermId, _app._session.CurrentLeaderMemberId);
             if (!_app._offCluster && _app._session.CurrentLeaderMemberId != _app._memberId)
             {
                 _app._snapshots.StopPublishing();

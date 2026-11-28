@@ -34,7 +34,7 @@ none. Its one read of history of its own is [`ReplayScan`](#replayscan). The dir
 | --- | --- | --- |
 | [`Consumer`](#consumer), on [`ReplayerStreamReceiver`](#replayerstreamreceiver) | Every message on its group's queue exactly once, in `clusterSeqNo` order: archive replay from the local recording, then the live queue, with gap detection and resumption internal. Optional snapshot restore first, on the receiver alone: a `Consumer` fences on a queue under a `<snapshots>` policy. | Filtering within a group: every consumer receives every message addressed to its group, and every system message. |
 | [`Gateway`](#gateway) | One instance of an active/hot-standby pair; the cluster designates the active instance. A connection id space never reused across handovers, and every connection's open and close on the log, so a successor knows its predecessor's connection state. Nothing an instance sends after a sibling is designated reaches the log (spec **S-6**). Confirmed ingress; fencing. | Edge connection continuity across a handover: the successor reopens the edge and counterparties reconnect. |
-| [`Application`](#application) | One replica per cluster member, all holding identical state; only the leader's replica publishes. Work outstanding at a failover is redispatched by the next leader's replica (`OutstandingWork`). Confirmed ingress; fencing. | Exactly-once replies: across a failover, delivery is at-least-once. |
+| [`Application`](#application) | One replica per cluster member, all holding identical state; only the leader's replica publishes. Work outstanding at a failover is redispatched by the next leader's replica (`OutstandingWork`), and a reply reaches the log once across failovers and replica restarts (spec **S-10**). Confirmed ingress; fencing. | A replica whose `sourceId` no `<applications>` row lists: its gate never opens. |
 | Confirmed ingress (both façades) | Every placed message is sequenced exactly once, in order, across any number of leader failovers and replaced cluster sessions. Own messages that stand still for 10 s while the queue is followed live close the session, whose close settles them: an `Application` replaces it, a `Gateway` fences. | Producer process failure: a restarted producer, or a promoted standby, starts with nothing pending. A gateway instance a sibling superseded: what was pending is dropped. |
 | [Snapshots](#snapshots) (both façades) | Restart from the newest log-confirmed snapshot, then only the messages after its cut. Fencing of any instance whose state diverges from its source's. | Member restart: a member always replays its full log. |
 
@@ -138,8 +138,8 @@ The guarantees are conditional on these; spec §16 states them normatively (**A-
    not when it is sent.
 4. Every gateway instance receives every application payload addressed to its group, keeps those with its
    own `sourceId`, and the active instance routes each by `connectionId`.
-5. On leader failure between 2 and 3, the next leader's replica redispatches. The reply is deterministic, so
-   a duplicate is byte-identical and dropped by key.
+5. On leader failure between 2 and 3, the next leader's replica redispatches once its `ApplicationStarted` is on
+   its queue (spec **S-10**), so a reply the old leader's replica landed is not sent again.
 
 `GatewayApp` and `ColocatedApp` in `seqeron-examples` implement this in each language.
 
@@ -312,8 +312,8 @@ highest connection id, replacing the pre-cut messages on restore. See [Snapshots
 
 ### `Application`
 
-One replica of a leader-gated service: one per member, declared in the topology's `<applications>`,
-publishing only while its member leads. Same builder as `Gateway`, with `sourceId` in place of
+One replica of a leader-gated service: one per member, declared in the topology's `<applications>`, which its
+`ApplicationStarted` names (spec **S-10**), publishing only while its member leads. Same builder as `Gateway`, with `sourceId` in place of
 `gatewayName`. Ingress is IPC to the local member while it leads (`DEFAULT_IPC_CONNECT_TIMEOUT_MS`), UDP
 otherwise.
 
@@ -331,15 +331,17 @@ otherwise.
 `onSequenced`, `onCaughtUp`, `onClusterHeartbeat` and `onFenced` are as for `Gateway`, and there is no connection
 lifecycle. **Every leadership change closes the gate**, so `OutstandingWork.onNotLeader()` must run on `false`:
 a reply submitted during the election may be lost, and the next opening redispatches it. That opening waits until
-every frame the replica sent is on its queue, so a reply that landed, or that confirmed ingress resent, is never
-redispatched; only a failover to another member's replica can still send a reply twice. The gate is also
+the replica's `ApplicationStarted` is on its queue (spec **S-10**), behind everything the application's earlier
+sessions had sequenced, so a reply that landed, on this replica's session or another's, is never redispatched.
+The gate is also
 shut while a lost cluster session is replaced, for the same reason, and it closes at a fence: an open gate
 reports `false` before `onFenced`, and `isLeading()` and `canPublish()` are false from then on. Retain a request's `ReplyAddress`, not its
 `Payload`.
 
 **Off-cluster.** On a gateway host, `offCluster(true)` makes the replica the sole instance. Its gate opens
 once caught up regardless of leader, and closes for one cycle on every leadership change; ingress is UDP
-only. Nothing arbitrates between two such instances and the sequencer accepts both, so run exactly one. A
+only. Between two such instances the last `ApplicationStarted` wins (spec **S-10**): the other's frames are
+refused and it stops acting until it restarts, so run exactly one. A
 service that needs an off-cluster standby is a `Gateway`.
 
 **Reference implementations.** `ColocatedApp` in `seqeron-examples` (`src/java`, `src/cpp`, `src/csharp`).

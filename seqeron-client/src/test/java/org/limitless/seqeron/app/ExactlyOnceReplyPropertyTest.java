@@ -16,7 +16,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.limitless.seqeron.helpers.SplitMix64;
 import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.protocol.Publish;
+import org.limitless.seqeron.protocol.SystemFrame;
 import org.limitless.seqeron.replayer.client.SequencedEvents;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedDecoder;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder;
+import org.limitless.seqeron.sbe.frame.MessageHeaderDecoder;
+import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
 import org.limitless.seqeron.sequencer.client.IngressPublisher;
 import org.limitless.seqeron.sequencer.client.IngressSender;
 import org.limitless.seqeron.sequencer.client.PendingSends;
@@ -24,13 +29,14 @@ import org.limitless.seqeron.sequencer.client.PendingSends;
 /**
  * The leader's replica of an application answering requests across elections the same member wins again
  * (doc/records/plans/open-issues-plan.md, 2.3, case 1). It is wired as {@code Application} and {@code Session} wire
- * it: the queue first, then the resend, then the gate, which opens only once nothing is pending, then a dispatch of
- * the outstanding work while the gate is open, each reply through an {@link IngressPublisher} tracked by
- * {@link PendingSends}.
+ * it: the queue first, then the resend, then, with the gate shut and nothing pending, an {@code ApplicationStarted}
+ * (S-10), then the gate, which opens once that start is on the queue, then a dispatch of the outstanding work while the
+ * gate is open, each frame through an {@link IngressPublisher} tracked by {@link PendingSends}.
  *
  * <p>The model cluster keeps what its leader has appended across an election, since the same member wins, and
- * discards the ingress it had not read. A reply sent before the replica hears of the new term is placed and dropped,
- * or refused until the {@code NewLeader}.
+ * discards the ingress it had not read. A frame sent before the replica hears of the new term is placed and dropped,
+ * or refused until the {@code NewLeader}. The model sequencer refuses an {@code ApplicationStarted} that names a term
+ * other than the log's.
  *
  * <p>Checked once the faults stop and everything has drained: every request has exactly one reply in the log.
  */
@@ -42,29 +48,39 @@ class ExactlyOnceReplyPropertyTest {
     private static final int SOURCE_ID = 2;
     private static final int PAYLOAD_ID = 6;
 
-    private enum Kind { REQUEST, REPLY, LEADER }
+    private enum Kind { REQUEST, REPLY, LEADER, START }
 
+    /** A request's key, a reply's request, a term, or the term an {@code ApplicationStarted} names. */
     private record Entry(Kind kind, long value) { }
 
     private final PendingSends pending = new PendingSends(64);
     private final IngressPublisher publisher = new IngressPublisher(pending);
     private final LeaderGate gate = new LeaderGate(MEMBER);
+    private final ApplicationBinding binding = new ApplicationBinding(MEMBER, false);
     private final OutstandingWork<long[]> work = new OutstandingWork<>(() -> new long[1]);
     private final ModelSender sender = new ModelSender();
     private final UnsafeBuffer replyBody = new UnsafeBuffer(new byte[Long.BYTES]);
-    private final UnsafeBuffer queueBody = new UnsafeBuffer(new byte[Long.BYTES]);
+    private final UnsafeBuffer startBody = new UnsafeBuffer(new byte[ApplicationStartedEncoder.BLOCK_LENGTH]);
+    private final UnsafeBuffer queueBody = new UnsafeBuffer(new byte[ApplicationStartedEncoder.BLOCK_LENGTH]);
+    private final ApplicationStartedEncoder startEncoder = new ApplicationStartedEncoder();
+    private final ApplicationStartedDecoder startDecoder = new ApplicationStartedDecoder();
+    private final MessageHeaderDecoder header = new MessageHeaderDecoder();
     /** Sent and not yet read by the leader: an election discards it. */
-    private final ArrayDeque<Long> ingress = new ArrayDeque<>();
+    private final ArrayDeque<Entry> ingress = new ArrayDeque<>();
     /** In the leader's log and not yet committed: the same member winning again keeps it. */
     private final ArrayDeque<Entry> appended = new ArrayDeque<>();
     private final List<Entry> log = new ArrayList<>();
     private SplitMix64 rng;
     private long clusterTerm;
     private long senderTerm;
+    /** The term of the latest {@code LeadershipChanged} committed, which the sequencer checks a start against. */
+    private long logTerm = -1;
     private boolean oldTermTakesIngress;
     private int applied;
     /** The receiver went live once it reached the tip, and stays live: the queue never gaps here. */
     private boolean caughtUp;
+    /** The term of the latest {@code LeadershipChanged} the replica applied. */
+    private long queueTerm = -1;
     private long nextRequest = 1;
     private int lost;
 
@@ -76,7 +92,13 @@ class ExactlyOnceReplyPropertyTest {
                 lost += oldTermTakesIngress ? 1 : 0;
                 return oldTermTakesIngress; // placed and dropped by the new term's leader, or refused until NewLeader
             }
-            ingress.add(frame.getLong(FrameLayer.MIN_INGRESS_LENGTH));
+            if (header.wrap(frame, 0).templateId() == UnsequencedSystemDecoder.TEMPLATE_ID) {
+                startDecoder.wrap(frame, FrameLayer.MIN_INGRESS_LENGTH, ApplicationStartedDecoder.BLOCK_LENGTH,
+                                  MessageHeaderDecoder.SCHEMA_VERSION);
+                ingress.add(new Entry(Kind.START, startDecoder.leadershipTermId()));
+            } else {
+                ingress.add(new Entry(Kind.REPLY, frame.getLong(FrameLayer.MIN_INGRESS_LENGTH)));
+            }
             return true;
         }
 
@@ -121,7 +143,7 @@ class ExactlyOnceReplyPropertyTest {
 
         assertTrue(isQuiet(), "did not drain once the faults stopped");
         assertFalse(pending.isFaulted());
-        assertTrue(lost > 0, "the run lost no reply");
+        assertTrue(lost > 0, "the run lost nothing");
         final Map<Long, Integer> replies = new HashMap<>();
         for (final Entry entry : log) {
             if (entry.kind() == Kind.REPLY) {
@@ -139,10 +161,17 @@ class ExactlyOnceReplyPropertyTest {
         for (int k = entries; k > 0 && applied < log.size(); k--) {
             apply(log.get(applied++));
         }
-        pending.resendMissing(sender);
         caughtUp |= applied == log.size();
-        final boolean drained = gate.isOpen() || pending.size() == 0;
-        if (gate.update(caughtUp && drained, MEMBER) == LeaderGate.Transition.CLOSED) {
+        pending.resendMissing(sender);
+        if (!gate.isOpen() && pending.size() == 0 && binding.shouldStart(caughtUp, SESSION, queueTerm)) {
+            startEncoder.wrap(startBody, 0).applicationSourceId(SOURCE_ID).memberId(MEMBER).leadershipTermId(queueTerm);
+            if (publisher.publishSystem(sender, SOURCE_ID, -1, SystemFrame.APPLICATION_STARTED, startBody,
+                                        ApplicationStartedEncoder.BLOCK_LENGTH) == Publish.PUBLISHED) {
+                binding.onStartSent(SESSION);
+            }
+        }
+        if (gate.update(caughtUp && !binding.isTakenOver() && (gate.isOpen() || binding.isBound(SESSION, queueTerm)),
+                        MEMBER) == LeaderGate.Transition.CLOSED) {
             work.onNotLeader();
         }
         if (gate.isOpen()) {
@@ -165,21 +194,39 @@ class ExactlyOnceReplyPropertyTest {
             work.onReply(entry.value());
         }
         case LEADER -> {
+            queueTerm = entry.value();
             pending.onLeadershipChanged(entry.value());
             gate.onLeadershipChanged();
+            binding.onLeadershipChanged(entry.value(), MEMBER);
+        }
+        case START -> {
+            startEncoder.wrap(queueBody, 0)
+                .applicationSourceId(SOURCE_ID)
+                .memberId(MEMBER)
+                .leadershipTermId(entry.value());
+            pending.onSequenced(SequencedEvents.of(SESSION, true, SystemFrame.APPLICATION_STARTED, queueBody, 0,
+                                                   ApplicationStartedEncoder.BLOCK_LENGTH));
+            binding.onApplicationStarted(SESSION, entry.value(), SESSION);
         }
         }
     }
 
     private void read(final int count) {
         for (int k = count; k > 0 && !ingress.isEmpty(); k--) {
-            appended.add(new Entry(Kind.REPLY, ingress.poll()));
+            appended.add(ingress.poll());
         }
     }
 
+    /** Commits what the leader appended; the sequencer refuses a start that names another term than the log's. */
     private void commit(final int count) {
         for (int k = count; k > 0 && !appended.isEmpty(); k--) {
-            log.add(appended.poll());
+            final Entry entry = appended.poll();
+            if (entry.kind() == Kind.LEADER) {
+                logTerm = entry.value();
+            } else if (entry.kind() == Kind.START && entry.value() != logTerm) {
+                continue;
+            }
+            log.add(entry);
         }
     }
 

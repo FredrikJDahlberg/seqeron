@@ -22,25 +22,25 @@ namespace Org.Limitless.Seqeron.Sequencer.Client;
 /// <c>SessionClosed</c> never will be: it is missing too. A session whose open never committed has no close, but was
 /// lost to an election, which the term bounds. Until one of the two shows, a frame on a session the sender no longer
 /// submits on is unsettled, and holds.</para>
-/// <para><b>Resent in order, never twice.</b> A committed frame is never missing, so nothing is duplicated. From a
-/// newer term's first sign — the sender's <c>NewLeader</c> or the queue's <c>LeadershipChanged</c>, whichever comes
-/// first — until every older frame is seen or resent, <see cref="IsHolding"/>: send nothing new, and give this to
-/// the sender with <c>SetIngressHold</c>, so that it holds from the <c>NewLeader</c> and nothing new lands ahead of
-/// the resend. It holds the same way while the oldest frame is lost with its session, or unsettled.
-/// <see cref="ResendMissing"/> does the resend, never onto a session the queue has shown closed. Given to an
-/// <see cref="IngressPublisher"/>, this is tracked and gated on without the producer handling a frame.</para>
-/// <para><b>Own frames are matched by session, not <c>sourceId</c></b>: a gateway pair shares its <c>sourceId</c>,
-/// and cluster session ids are never reused. Each frame records the session it went out on, so a replacement session
-/// still matches its earlier frames. An own frame must equal the oldest pending
-/// copy; anything else latches <see cref="IsFaulted"/>, because the order the count relies on no longer holds — most
-/// often the sequencer rejected a frame (S-7), so check §9.2 before sending. Tracking into a full ring latches it
-/// too: an untracked send breaks the count.</para>
-/// <para>Limits: it lasts only as long as the process, so a promoted standby starts with nothing pending; it needs
-/// the producer to follow its own queue, and to call <see cref="ResendMissing"/> every duty cycle, which is how it
-/// learns the sender's session; loss with neither a leader change nor a session close (an ingress image that drops
-/// and rejoins within the session timeout) has no boundary and is not detected here: <see cref="Settled"/> lets the
-/// producer time it, and close its session to make one, as the façades do. <c>PendingSends.java</c> is its twin;
-/// keep the two in step.</para>
+/// <para><b>Resent in order, never twice.</b> A committed frame is never missing, so nothing is duplicated. An
+/// <c>ApplicationStarted</c> still pending at a <c>LeadershipChanged</c>, or missing, is dropped instead: it names the
+/// term it was sent in, which the next leader refuses (S-10), and the producer sends a new one. From a newer term's
+/// first sign — the sender's <c>NewLeader</c> or the queue's <c>LeadershipChanged</c>, whichever comes first — until
+/// every older frame is seen or resent, <see cref="IsHolding"/>: send nothing new, and give this to the sender with
+/// <c>SetIngressHold</c>, so that it holds from the <c>NewLeader</c> and nothing new lands ahead of the resend. It
+/// holds the same way while the oldest frame is lost with its session, or unsettled. <see cref="ResendMissing"/> does
+/// the resend, never onto a session the queue has shown closed. Given to an <see cref="IngressPublisher"/>, this is
+/// tracked and gated on without the producer handling a frame.</para> <para><b>Own frames are matched by session, not
+/// <c>sourceId</c></b>: a gateway pair shares its <c>sourceId</c>, and cluster session ids are never reused. Each frame
+/// records the session it went out on, so a replacement session still matches its earlier frames. An own frame must
+/// equal the oldest pending copy; anything else latches <see cref="IsFaulted"/>, because the order the count relies on
+/// no longer holds — most often the sequencer rejected a frame (S-7), so check §9.2 before sending. Tracking into a
+/// full ring latches it too: an untracked send breaks the count.</para> <para>Limits: it lasts only as long as the
+/// process, so a promoted standby starts with nothing pending; it needs the producer to follow its own queue, and to
+/// call <see cref="ResendMissing"/> every duty cycle, which is how it learns the sender's session; loss with neither a
+/// leader change nor a session close (an ingress image that drops and rejoins within the session timeout) has no
+/// boundary and is not detected here: <see cref="Settled"/> lets the producer time it, and close its session to make
+/// one, as the façades do. <c>PendingSends.java</c> is its twin; keep the two in step.</para>
 /// </summary>
 public sealed class PendingSends : IIngressTracker
 {
@@ -109,11 +109,19 @@ public sealed class PendingSends : IIngressTracker
         _size++;
     }
 
-    /// <summary>From the stream client's leadership callback: closes the count on every earlier term.</summary>
-    /// <param name="leadershipTermId">the <c>LeadershipChanged</c>'s term</param>
+    /// <summary>From the stream client's leadership callback: closes the count on every earlier term, and drops every
+    /// <c>ApplicationStarted</c> still pending, which names an earlier term and so will never be on the
+    /// queue.</summary> <param name="leadershipTermId">the term the queue's <c>LeadershipChanged</c> names</param>
     public void OnLeadershipChanged(long leadershipTermId)
     {
         _closedTermId = Math.Max(_closedTermId, leadershipTermId);
+        for (int i = _size - 1; i >= 0; i--)
+        {
+            if (IsApplicationStarted(Slot(i)))
+            {
+                RemoveAt(i);
+            }
+        }
     }
 
     /// <summary>From the sender, which calls it on every <c>NewLeader</c>.</summary>
@@ -143,6 +151,13 @@ public sealed class PendingSends : IIngressTracker
         int resent = 0;
         while (_size > 0 && IsMissing(_head))
         {
+            if (IsApplicationStarted(_head))
+            {
+                _head = Slot(1);
+                _size--;
+                _settled++;
+                continue;
+            }
             _resendView.Wrap(_frames, _head * SlotLength, _lengths[_head]);
             if (!sender.Send(_resendView, _lengths[_head]))
             {
@@ -253,6 +268,18 @@ public sealed class PendingSends : IIngressTracker
         }
     }
 
+    private bool IsApplicationStarted(int slot)
+    {
+        SbeBuffers.Wrap(_view, _frames, slot * SlotLength, _lengths[slot]);
+        _messageHeader.Wrap(_view, 0, Frame.MessageHeader.SbeSchemaVersion);
+        if (_messageHeader.TemplateId != Frame.UnsequencedSystem.TemplateId)
+        {
+            return false;
+        }
+        _frameHeader.Wrap(_view, Frame.MessageHeader.Size, Frame.MessageHeader.SbeSchemaVersion);
+        return _frameHeader.PayloadId == SystemFrame.ApplicationStarted;
+    }
+
     // The two families' headers share their layout (F-3), so one decoder reads either one's id at offset 16.
     private bool Matches(int slot, SequencedEvent sequencedEvent)
     {
@@ -286,6 +313,23 @@ public sealed class PendingSends : IIngressTracker
         _termIds[to] = leadershipTermId;
         _lost[to] = false;
         _head = Slot(1);
+        _settled++;
+    }
+
+    // Drops the entry at index, keeping the order of the rest.
+    private void RemoveAt(int index)
+    {
+        for (int i = index; i < _size - 1; i++)
+        {
+            int to = Slot(i);
+            int from = Slot(i + 1);
+            _frames.PutBytes(to * SlotLength, _frames, from * SlotLength, _lengths[from]);
+            _lengths[to] = _lengths[from];
+            _sessionIds[to] = _sessionIds[from];
+            _termIds[to] = _termIds[from];
+            _lost[to] = _lost[from];
+        }
+        _size--;
         _settled++;
     }
 

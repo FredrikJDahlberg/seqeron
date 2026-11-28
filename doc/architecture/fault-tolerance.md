@@ -531,10 +531,12 @@ starved of CPU, and a gateway host whose relay's member link is unrepaired, jitt
   is never killed.
 - **Ingress lost outside one producer process.** `PendingSends` keeps its state in memory and counts losses
   against a leadership change or a session close, so a restarted producer, or a standby promoted in its place,
-  starts with nothing pending. Covering it needs a durable outbox or a per-producer sequence number that the
-  sequencer de-duplicates on. (A frame lost within one process with neither boundary — an ingress image that
-  drops and rejoins within the session timeout — the façades bound by closing the session once their pending
-  frames have stood still for 10 s on a live queue.)
+  starts with nothing pending. An application replica, restarted or newly leading, sends nothing again that an
+  earlier session of its application got sequenced: it acts only once its `ApplicationStarted` is behind all of it
+  (spec **S-10**). What a producer process held unsent when it died is lost unless the producer can regenerate it.
+  (A frame lost within one process with neither boundary — an ingress image that drops and rejoins within the
+  session timeout — the façades bound by closing the session once their pending frames have stood still for 10 s
+  on a live queue.)
 - **Producer authentication.** The cluster checks well-formedness, not identity (spec §7). Authentication
   belongs at the system's external edges.
 - **Snapshots under cluster faults.** `SnapshotTest` kills the leader and restores its clients against

@@ -26,20 +26,23 @@ import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
  * close, but was lost to an election, which the term bounds. Until one of the two shows, a frame on a session
  * the sender no longer submits on is unsettled, and holds.
  *
- * <p><b>Resent in order, never twice.</b> A committed frame is never missing, so nothing is duplicated. From a
- * newer term's first sign — the sender's {@code NewLeader} or the queue's {@code LeadershipChanged}, whichever
- * comes first — until every older frame is seen or resent, {@link #isHolding()}: send nothing new, and give
- * this to the sender with {@code setIngressHold}, so that it holds from the {@code NewLeader} and nothing new
- * lands ahead of the resend. It holds the same way while the oldest frame is lost with its
- * session, or unsettled. {@link #resendMissing} does the resend, never onto a session the queue has shown
- * closed. Given to an {@code IngressPublisher}, this is tracked and gated on without the producer handling a
+ * <p><b>Resent in order, never twice.</b> A committed frame is never missing, so nothing is duplicated. An
+ * {@code ApplicationStarted} still pending at a {@code LeadershipChanged}, or missing, is dropped instead: it names
+ * the term it was sent in, which the next leader refuses (S-10), and the producer sends a new one. From a newer term's
+ * first sign — the sender's
+ * {@code NewLeader} or the queue's {@code LeadershipChanged}, whichever comes first — until every older frame is seen
+ * or resent, {@link #isHolding()}: send nothing new, and give this to the sender with {@code setIngressHold}, so that
+ * it holds from the {@code NewLeader} and nothing new lands ahead of the resend. It holds the same way while the oldest
+ * frame is lost with its session, or unsettled. {@link #resendMissing} does the resend, never onto a session the queue
+ * has shown closed. Given to an {@code IngressPublisher}, this is tracked and gated on without the producer handling a
  * frame.
  *
  * <p><b>Own frames are matched by session, not {@code sourceId}</b>: a gateway pair shares its
  * {@code sourceId}, and cluster session ids are never reused. Each frame records the session it went out
  * on, so a replacement session still matches its earlier frames. An own frame must equal the oldest pending
  * copy; anything else latches {@link #isFaulted()}, because the order the count relies on no longer holds —
- * most often the sequencer rejected a frame (S-7), so check §9.2 before sending. Tracking into a full ring latches it too: an untracked send breaks the count.
+ * most often the sequencer rejected a frame (S-7), so check §9.2 before sending. Tracking into a full ring latches it
+ * too: an untracked send breaks the count.
  *
  * <p>Limits: it lasts only as long as the process, so a promoted standby starts with nothing pending; it
  * needs the producer to follow its own queue, and to call {@link #resendMissing} every duty cycle, which is how
@@ -117,9 +120,17 @@ public final class PendingSends implements IngressTracker {
         size++;
     }
 
-    /** From the stream client's leadership callback: closes the count on every earlier term. */
+    /**
+     * From the stream client's leadership callback: closes the count on every earlier term, and drops every
+     * {@code ApplicationStarted} still pending, which names an earlier term and so will never be on the queue.
+     */
     public void onLeadershipChanged(final long leadershipTermId) {
         closedTermId = Math.max(closedTermId, leadershipTermId);
+        for (int i = size - 1; i >= 0; i--) {
+            if (isApplicationStarted(slot(i))) {
+                removeAt(i);
+            }
+        }
     }
 
     /** From the sender, which calls it on every {@code NewLeader}. */
@@ -148,6 +159,12 @@ public final class PendingSends implements IngressTracker {
         }
         int resent = 0;
         while (size > 0 && isMissing(head)) {
+            if (isApplicationStarted(head)) {
+                head = slot(1);
+                size--;
+                settled++;
+                continue;
+            }
             resendView.wrap(frames, head * SLOT_LENGTH, lengths[head]);
             if (!sender.send(resendView, lengths[head])) {
                 break;
@@ -249,6 +266,13 @@ public final class PendingSends implements IngressTracker {
         }
     }
 
+    private boolean isApplicationStarted(final int slot) {
+        final int base = slot * SLOT_LENGTH;
+        return messageHeader.wrap(frames, base).templateId() == UnsequencedSystemDecoder.TEMPLATE_ID &&
+            frameHeader.wrap(frames, base + MessageHeaderDecoder.ENCODED_LENGTH).payloadId() ==
+            SystemFrame.APPLICATION_STARTED;
+    }
+
     /** The two families' headers share their layout (F-3), so one decoder reads either one's id at offset 16. */
     private boolean matches(final int slot, final SequencedEvent event) {
         final int base = slot * SLOT_LENGTH;
@@ -280,6 +304,21 @@ public final class PendingSends implements IngressTracker {
         termIds[to] = leadershipTermId;
         lost[to] = false;
         head = slot(1);
+        settled++;
+    }
+
+    /** Drops the entry at {@code index}, keeping the order of the rest. */
+    private void removeAt(final int index) {
+        for (int i = index; i < size - 1; i++) {
+            final int to = slot(i);
+            final int from = slot(i + 1);
+            frames.putBytes(to * SLOT_LENGTH, frames, from * SLOT_LENGTH, lengths[from]);
+            lengths[to] = lengths[from];
+            sessionIds[to] = sessionIds[from];
+            termIds[to] = termIds[from];
+            lost[to] = lost[from];
+        }
+        size--;
         settled++;
     }
 

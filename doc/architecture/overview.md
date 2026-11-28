@@ -118,7 +118,8 @@ Everything on the wire is one SBE schema (210), in two families sharing one head
   queue. `header.payloadId` names the payload's protocol. The cluster decodes no payload.
 - The **system family** is seqeron's own vocabulary, named by `header.systemEventType` at the same offset:
   connections opening and closing, the gateway list and the election, the cluster's start and stop
-  markers, the group table, the protocol registry, and snapshot rounds. Producers submit thirteen such events; the
+  markers, the group table, the protocol registry, application bindings, and snapshot rounds. Producers submit
+  fourteen such events; the
   sequencer synthesizes five (`LeadershipChanged`, `ClusterHeartbeat`, `GatewayActive`,
   `SnapshotStarted`, `SessionClosed`).
 

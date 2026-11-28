@@ -262,8 +262,8 @@ producer takes its id by adding a row.
 | 19 | `seqeron-examples` `SnapshotApp` (C#) | application |
 
 Gateways are listed by `GatewayRegistered.gatewaySourceId`, applications by
-`ApplicationRegistered.applicationSourceId`. **S-6** checks gateways only. No list row may claim
-`clusterctl`'s id.
+`ApplicationRegistered.applicationSourceId`. **S-6** checks gateways, and **S-10** binds applications. No list
+row may claim `clusterctl`'s id.
 
 > **S-6.** For an ingress frame (§9.2 condition 10):
 >
@@ -291,6 +291,24 @@ Cases 1 and 3 make the log the judge of which instance acts. An operator request
 timeout designates a sibling while the old instance's session stays open, and that instance serves until
 it reads the `GatewayActive`; nothing it sends after that frame is sequenced. Its effects outside the
 log, such as its external connections, are still its own to stop.
+
+Nothing elects an application replica, so the log judges which may act by binding a session instead.
+
+> **S-10.** For an ingress frame (§9.2 condition 10):
+>
+> 1. `ApplicationStarted`: `applicationSourceId` MUST name an application row and equal `header.sourceId`;
+>    `leadershipTermId` MUST equal the term of the latest `LeadershipChanged`; and `memberId` MUST name that
+>    term's leader, or be −1 for a replica that runs on no member.
+> 2. Any other frame on a session an `ApplicationStarted` bound: no later `ApplicationStarted` for that
+>    application may have bound another session.
+>
+> `ApplicationStarted` creates the binding, and a later one for the same application moves it to its own
+> session; case 2 refuses the earlier session until it closes. A replaced session may bind again with an
+> `ApplicationStarted` of its own. The closing of the bound session removes the binding. A session no
+> `ApplicationStarted` bound is not checked: a reply carries its requester's `sourceId`, which proves nothing.
+
+A replica submits its `ApplicationStarted` before it acts, and acts once its queue shows it (**A-10**): by then
+everything the application's earlier sessions will ever have sequenced is behind it.
 
 ## 6. `payloadId`
 
@@ -492,6 +510,7 @@ of their own.
 | `SnapshotStarted` | 30 | template 107 | no | no (encodes only) |
 | `SessionClosed` | 31 | template 108 | no | no (encodes only) |
 | `GroupsRegistered` | 32 | payload | yes (`clusterctl load-topology`) | yes: the group table; the first activates the groups (§7.4); opens the topology session (**S-9**) |
+| `ApplicationStarted` | 33 | payload | yes (application replica) | yes: binds session to `applicationSourceId` (**S-10**) |
 
 A submitted event's `systemEventType` equals its payload's SBE template id. The five synthesized frames
 also carry their `systemEventType` (5, 16, 18, 30, 31), redundantly with the template id, so that offset 16
@@ -780,7 +799,7 @@ protocol between a host and its client (§17).
 
 | file | schema id | contains | change policy (§11) |
 | --- | --- | --- | --- |
-| `sbe-frame.xml` | 210 | the nine top-level templates, the four header composites, `messageHeader`, `varDataEncoding`, and the thirteen submitted system payloads | envelopes frozen; system events changeable under **V-3** |
+| `sbe-frame.xml` | 210 | the nine top-level templates, the four header composites, `messageHeader`, `varDataEncoding`, and the fourteen submitted system payloads | envelopes frozen; system events changeable under **V-3** |
 | `sbe-replay.xml` | 212 | the eight replay control messages (§10) | changed in place, no version bump |
 | `sbe-hosted.xml` | 218 | the hosted façade's messages (§17.3) | changed in place, `protocolVersion` raised (§17.7) |
 
@@ -834,7 +853,7 @@ order (each establishes what the next may read). It MUST NOT throw (§9.4).
 | 7 | `Unsequenced` and `payloadId` is 0 or 1 |
 | 8 | `UnsequencedSystem` and `systemEventType` is not an allocated, ingress-legal value |
 | 9 | `UnsequencedSystem` and the payload is shorter than that event's compiled `BLOCK_LENGTH` |
-| 10 | the frame fails **S-6** |
+| 10 | the frame fails **S-6** or **S-10** |
 | 11 | `UnsequencedSystem` carrying a `GroupsRegistered`, `GatewayRegistered`, `ApplicationRegistered`, `PayloadIdRegistered` or `SnapshotPolicyRegistered` that **S-8** or **S-9** refuses |
 | 12 | `UnsequencedSystem` and `groupMask != 0` |
 | 13 | no group is active, and the frame is not a `GroupsRegistered` (§7.4) |
@@ -1217,7 +1236,7 @@ and runs in under a second. The payload fixture is seqeron's own.
 | --- | --- | --- |
 | 1 | **Copy fidelity.** A sequenced `Unsequenced` carries a byte-identical payload and an unchanged `payloadId`, for payloads of 0 bytes, 1 byte and `MAX_PAYLOAD_LENGTH` | §5 |
 | 2 | **Prefix property.** Bytes 0–19 of each unsequenced composite equal those of its sequenced counterpart for the same values, offsets 16 and 18 included; the two families' composites are byte-identical; encoded lengths are 20 and 44 | **F-3** |
-| 3 | **System frames round-trip.** Each of the thirteen submitted events, wrapped as `UnsequencedSystem` and sequenced, keeps a byte-identical payload and its `systemEventType`; `ConnectionOpened` with empty, short and maximum-length `connectionData`. Each synthesized template, encoded by the sequencer, has the right template id, inline fields and `systemEventType` | §7 |
+| 3 | **System frames round-trip.** Each of the fourteen submitted events, wrapped as `UnsequencedSystem` and sequenced, keeps a byte-identical payload and its `systemEventType`; `ConnectionOpened` with empty, short and maximum-length `connectionData`. Each synthesized template, encoded by the sequencer, has the right template id, inline fields and `systemEventType` | §7 |
 | 4 | **Rejection table.** One case per §9.2 condition; each asserts the frame was not sequenced, nothing was emitted, `clusterSeqNo` did not move and the rejection counter rose by exactly 1. Cases: over `MAX_INGRESS_LENGTH` and under 30 (1); wrong `schemaId`, non-zero `version` (2); a non-ingress template, including each synthesized one (3); `blockLength` below and above 20 on both ingress templates (4); length prefix past the frame end, short of it, and 65535 (5); `sourceId` −1 (6); `payloadId` 0 and 1 (7); an unallocated `systemEventType`, the retired 27 and each synthesized one (8); a `GatewayStarted`, `SnapshotEnd`, `GroupsRegistered` or `ApplicationRegistered` payload one byte short of its block (9); **S-6**'s cases (10); **S-8**'s and **S-9**'s cases (11); a system frame with `groupMask` 1 (12); a `ClusterStarted`, a `SnapshotRequested`, a `ConnectionOpened` and an application frame before activation (13); an application frame with `groupMask` 0, one setting the bit of a group the table does not name, and one on a bound gateway session without that gateway's bit (14) | **S-4**, **S-5**, **S-7** |
 | 4a | **Rejection denies nothing and repeats identically.** Two rejections under one `payloadId` each increment the counter and emit nothing; a well-formed frame with that `payloadId` afterwards is accepted unchanged | **S-7**, **C-2** |
 | 4b | **The producer refuses before sending.** A payload of exactly `MAX_PAYLOAD_LENGTH` is published; one byte longer is refused with nothing offered to the transport, distinguishably from back-pressure, and the next well-formed publish succeeds. Uses an in-memory transport seam | **T-3**, §12 |
@@ -1251,7 +1270,7 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
 - **A-1. Leader-only work is gated.** A co-located replica MUST perform a leader-only side effect only
   while it is caught up and its own member is leader. Every applied `LeadershipChanged` closes the gate,
   including one that names the same member again, because a reply sent during that election may have
-  been lost with it. (`LeaderGate`)
+  been lost with it, and it opens again only as **A-10** allows. (`LeaderGate`)
 - **A-2. Leader-only work is tracked as outstanding.** A request is outstanding on every replica from
   its sequenced request until its sequenced reply. The leader MUST dispatch every outstanding request not
   yet dispatched since its gate opened, in `clusterSeqNo` order. A failed reply offer MUST release that
@@ -1308,6 +1327,16 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   outstanding, sees its reply (**A-2**). The façades resolve the names they are built with, and hand
   the table to the producer's listener once, before the publish gate opens, as an immutable
   `GroupDirectory`: names to masks and `groupId` to name. (`Application`, `Gateway`)
+
+- **A-10. An application replica binds its session before it acts.** Before its gate opens, and with nothing
+  pending, a replica MUST submit an `ApplicationStarted` naming its application, its member (−1 off the
+  cluster) and the term of its queue's latest `LeadershipChanged`, and MUST open its gate only once its queue
+  shows that frame from its own session (**S-10**). Every frame the application's earlier sessions will ever
+  have sequenced is then behind it, so A-2 dispatches nothing they answered. An `ApplicationStarted` still
+  pending at a `LeadershipChanged`, or lost, is dropped rather than resent, since it names its term; the replica
+  submits another. A replica that sees another session's `ApplicationStarted` after its own MUST drop what it
+  has pending, which **S-10** refuses, and MUST NOT submit another until a later term makes its own member
+  leader, or, off the cluster, until it restarts. (`ApplicationBinding`, `PendingSends`)
 
 A-4 and A-5 apply within one producer process. A restarted producer, or a standby promoted in its
 place, starts with nothing pending. A frame lost with neither a leader change nor a session close

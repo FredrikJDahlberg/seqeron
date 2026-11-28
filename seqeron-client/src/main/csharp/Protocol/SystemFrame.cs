@@ -90,6 +90,9 @@ public sealed class SystemFrame
     /// <summary>The topology file's group table; the first activates the groups.</summary>
     public const int GroupsRegistered = Frame.GroupsRegistered.TemplateId;
 
+    /// <summary>An application replica about to act, which binds its session to the application (S-10).</summary>
+    public const int ApplicationStarted = Frame.ApplicationStarted.TemplateId;
+
     /// <summary>
     /// The compiled block length of the event <paramref name="systemEventType"/> names, or
     /// <see cref="NotIngressLegal"/> if it is unallocated or synthesis-only: §9.2 conditions 8 and 9 in one lookup.
@@ -125,6 +128,8 @@ public sealed class SystemFrame
                 return Frame.SnapshotPolicyRegistered.BlockLength;
             case GroupsRegistered:
                 return Frame.GroupsRegistered.BlockLength;
+            case ApplicationStarted:
+                return Frame.ApplicationStarted.BlockLength;
             default:
                 return NotIngressLegal;
         }
