@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableDirectByteBuffer;
+import org.agrona.LangUtil;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.collections.Int2IntHashMap;
 import org.agrona.collections.IntArrayList;
@@ -91,6 +92,25 @@ public final class Sequencer implements SequencerSnapshot {
 
     /** The gateway maps' missing value: no int32 id equals it, so no id can be refused as one. */
     private static final long NO_BINDING = Long.MIN_VALUE;
+
+    /**
+     * Where {@link #injectFault} has every Sequencer throw: once the frame at {@code clusterSeqNo} has reached its
+     * first queue, so that the entry has emitted part of its output.
+     * @param clusterSeqNo the frame to throw at
+     * @param error        what to throw: a {@link RuntimeException} or an {@link Error}
+     */
+    public record Fault(long clusterSeqNo, Throwable error) { }
+
+    /** The fault every Sequencer in this JVM raises, or null. */
+    private static volatile Fault fault;
+
+    /**
+     * Has every Sequencer in this JVM throw as {@code fault} says, as a deterministic fault in its code would, until
+     * called again with null. Test harnesses only.
+     */
+    public static void injectFault(final Fault fault) {
+        Sequencer.fault = fault;
+    }
 
     /**
      * How long, in cluster time, a designated instance has to answer {@code GatewayActive} with {@code
@@ -1043,6 +1063,10 @@ public final class Sequencer implements SequencerSnapshot {
                 queueHeaderEncoder.wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
                     .groupSeqNo(++groupSeqNos[groupId - 1]);
                 sink.publish(groupId, buffer, length);
+                final Fault injected = fault;
+                if (injected != null && injected.clusterSeqNo() == clusterSeqNo) {
+                    LangUtil.rethrowUnchecked(injected.error());
+                }
             }
         }
     }
