@@ -177,7 +177,8 @@ throw, so a callback that throws has dropped its entry. `SequencerService` catch
 `onSessionMessage`, `onSessionClose`, `onTimerEvent` and `onNewLeadershipTermEvent` (Aeron's
 `AgentTerminationException` passes through), logs the callback, the log position and the stack, applies nothing more,
 takes no snapshot, and exits the node with 70. The queue agent, which runs its own `Sequencer` over the same log, exits
-70 on any `Throwable` too.
+70 on any `Throwable` too. Its `LogDeriver` hands on an entry's frames only once the entry completes, so the entry
+that threw has published none of them.
 
 A fault in the `Sequencer` is deterministic, so every member stops at the same log position and the cluster stops
 with them. That is the intent: carrying on would leave the entry out of every queue without a trace. The entry is

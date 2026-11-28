@@ -527,8 +527,9 @@ this build cannot apply, and each restart replays to it and exits again:
 
 - Give the supervisor a backoff, so the members do not restart in a loop.
 - Keep the archives. Never skip the entry or purge the log to get past it.
-- Deploy a fix that leaves the output for every earlier entry unchanged, and restart. A fix that changes it is a
-  seqeron protocol change, deployed on a purged archive (spec V-3).
+- Deploy a fix that leaves the output for every earlier entry unchanged, and restart. When the stack shows the throw
+  in `Sequencer`, spec V-3 exempts the fix from a `LOG_VERSION` raise. A fix that changes earlier output is a seqeron
+  protocol change, deployed on a purged archive.
 
 ## A gateway that fences itself
 

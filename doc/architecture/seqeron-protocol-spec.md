@@ -1096,6 +1096,13 @@ so there is nothing to stay compatible with.
   Aeron's `appVersion`, is raised by every such change, and a node started on a log or snapshot of another
   major stops with "incompatible version" rather than sequence a different history (`doc/operations/ops.md`).
 
+  A change that alters output only from a log entry on which the build it replaces threw in the `Sequencer`,
+  and so stopped every node fatally ([`fault-tolerance.md`](fault-tolerance.md) §1.6), is exempt, and needs neither
+  a raise nor a purge. The service and every derivation run the `Sequencer`, so none applied that entry or a later
+  one, and none published a frame of it, since a derivation hands on an entry's frames only once the entry
+  completes. No history that was read changes. A throw in code only the service runs does not qualify: the
+  derivations completed that entry and published it. Review enforces the exemption, as it enforces the raise.
+
 ## 12. Limits
 
 The protocol's fixed sizes and timings. They are compiled into every implementation, never configured.
