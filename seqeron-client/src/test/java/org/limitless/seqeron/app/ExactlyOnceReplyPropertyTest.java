@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.limitless.seqeron.helpers.SplitMix64;
@@ -25,17 +24,16 @@ import org.limitless.seqeron.sequencer.client.PendingSends;
 /**
  * The leader's replica of an application answering requests across elections the same member wins again
  * (doc/records/plans/open-issues-plan.md, 2.3, case 1). It is wired as {@code Application} and {@code Session} wire
- * it: the queue first, then the resend, then the gate, then a dispatch of the outstanding work while the gate is
- * open, each reply through an {@link IngressPublisher} tracked by {@link PendingSends}.
+ * it: the queue first, then the resend, then the gate, which opens only once nothing is pending, then a dispatch of
+ * the outstanding work while the gate is open, each reply through an {@link IngressPublisher} tracked by
+ * {@link PendingSends}.
  *
  * <p>The model cluster keeps what its leader has appended across an election, since the same member wins, and
  * discards the ingress it had not read. A reply sent before the replica hears of the new term is placed and dropped,
  * or refused until the {@code NewLeader}.
  *
  * <p>Checked once the faults stop and everything has drained: every request has exactly one reply in the log.
- * Fails today, since a lost reply is both resent and dispatched again; runs only with {@code -PknownDuplicates}.
  */
-@EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
 class ExactlyOnceReplyPropertyTest {
     private static final int STEPS = 5_000;
     private static final int QUIESCE_ROUNDS = 100;
@@ -143,7 +141,8 @@ class ExactlyOnceReplyPropertyTest {
         }
         pending.resendMissing(sender);
         caughtUp |= applied == log.size();
-        if (gate.update(caughtUp, MEMBER) == LeaderGate.Transition.CLOSED) {
+        final boolean drained = gate.isOpen() || pending.size() == 0;
+        if (gate.update(caughtUp && drained, MEMBER) == LeaderGate.Transition.CLOSED) {
             work.onNotLeader();
         }
         if (gate.isOpen()) {

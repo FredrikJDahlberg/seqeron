@@ -138,8 +138,11 @@ public sealed class Application : IDisposable
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
+        // It opens only once every own frame is on the queue, so a reply in flight or resent is seen before the opening
+        // could dispatch it again (doc/records/plans/open-issues-plan.md, 2.3, step 3).
+        bool drained = _gate.IsOpen || !_session.HasPending;
         LeaderGate.Transition transition =
-            _gate.Update(_session.IsCaughtUp && _session.HasSession, _session.CurrentLeaderMemberId);
+            _gate.Update(_session.IsCaughtUp && _session.HasSession && drained, _session.CurrentLeaderMemberId);
         if (transition != LeaderGate.Transition.None)
         {
             _listener.OnLeadershipChanged(transition == LeaderGate.Transition.Opened);

@@ -324,6 +324,11 @@ final class Session implements AutoCloseable {
         return pending.isHolding();
     }
 
+    /** Whether any frame this instance sent is not yet on its queue. */
+    boolean hasPending() {
+        return pending.size() > 0;
+    }
+
     boolean isCaughtUp() {
         return receiver.isCaughtUp();
     }

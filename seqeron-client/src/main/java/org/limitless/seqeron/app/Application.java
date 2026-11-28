@@ -69,8 +69,9 @@ public final class Application implements AutoCloseable {
          * its own node leads, or off the cluster caught up alone — false when it may not. <b>Every
          * leadership change closes an open gate</b>, so false is where {@link OutstandingWork#onNotLeader()}
          * belongs: a reply this node submitted during the election may have gone with it, and the next opening
-         * dispatches it again. False also comes before {@link #onFenced} when this replica fences with
-         * its gate open.
+         * dispatches it again. That opening waits until every frame this replica sent is on the queue, so a reply
+         * that did land is never dispatched again. False also comes before {@link #onFenced} when this replica fences
+         * with its gate open.
          */
         void onLeadershipChanged(boolean leading);
 
@@ -171,8 +172,11 @@ public final class Application implements AutoCloseable {
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
+        // It opens only once every own frame is on the queue, so a reply in flight or resent is seen before the opening
+        // could dispatch it again (doc/records/plans/open-issues-plan.md, 2.3, step 3).
+        final boolean drained = gate.isOpen() || !session.hasPending();
         final LeaderGate.Transition transition =
-            gate.update(session.isCaughtUp() && session.hasSession(), session.currentLeaderMemberId());
+            gate.update(session.isCaughtUp() && session.hasSession() && drained, session.currentLeaderMemberId());
         if (transition != LeaderGate.Transition.NONE) {
             listener.onLeadershipChanged(transition == LeaderGate.Transition.OPENED);
             work++;

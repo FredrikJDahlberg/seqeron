@@ -330,7 +330,9 @@ otherwise.
 **Leader gate.** `onLeadershipChanged(boolean leading)` replaces `onActivated`/`onStandby`; `onGroupsResolved`,
 `onSequenced`, `onCaughtUp`, `onClusterHeartbeat` and `onFenced` are as for `Gateway`, and there is no connection
 lifecycle. **Every leadership change closes the gate**, so `OutstandingWork.onNotLeader()` must run on `false`:
-a reply submitted during the election may be lost, and the next opening redispatches it. The gate is also
+a reply submitted during the election may be lost, and the next opening redispatches it. That opening waits until
+every frame the replica sent is on its queue, so a reply that landed, or that confirmed ingress resent, is never
+redispatched; only a failover to another member's replica can still send a reply twice. The gate is also
 shut while a lost cluster session is replaced, for the same reason, and it closes at a fence: an open gate
 reports `false` before `onFenced`, and `isLeading()` and `canPublish()` are false from then on. Retain a request's `ReplyAddress`, not its
 `Payload`.

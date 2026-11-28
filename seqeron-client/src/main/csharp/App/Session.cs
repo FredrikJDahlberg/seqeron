@@ -314,6 +314,9 @@ internal sealed class Session : IDisposable
     /// <summary>Send nothing new while this holds: an older term's frames are still unseen or unresent.</summary>
     internal bool IsHolding => _pending.IsHolding;
 
+    /// <summary>Whether any frame this instance sent is not yet on its queue.</summary>
+    internal bool HasPending => _pending.Count > 0;
+
     internal bool IsCaughtUp => _receiver.IsCaughtUp;
 
     internal bool IsFenced => _fenced;
