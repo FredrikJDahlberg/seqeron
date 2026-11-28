@@ -407,6 +407,26 @@ public class PendingSendsTest
         Assert.False(_pending.IsFaulted);
     }
 
+    [Fact(DisplayName =
+              "settled moves with each frame seen and each one resent, and stands still while the oldest waits")]
+    public void SettledCountsFramesSeenAndResent()
+    {
+        var sender = new FakeSender(2);
+        Send(Own, 1, 1);
+        Send(Own, 1, 2);
+        Assert.Equal(0, _pending.Settled);
+        Arrive(Own, 1);
+        Assert.Equal(1, _pending.Settled);
+        Arrive(Sibling, 7);
+        Assert.Equal(1, _pending.Settled);
+        _pending.OnLeadershipChanged(2);
+        _pending.OnNewLeader(2);
+        Assert.Equal(1, _pending.ResendMissing(sender));
+        Assert.Equal(2, _pending.Settled);
+        Arrive(Own, 2);
+        Assert.Equal(3, _pending.Settled);
+    }
+
     // Tracks application frame n as placed on session, stamped term.
     private void Send(long session, long term, int n)
     {

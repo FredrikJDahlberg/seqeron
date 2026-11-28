@@ -434,4 +434,23 @@ class PendingSendsTest {
         assertEquals(0, pending.size());
         assertFalse(pending.isFaulted());
     }
+
+    @Test
+    @DisplayName("settled moves with each frame seen and each one resent, and stands still while the oldest waits")
+    void settledCountsFramesSeenAndResent() {
+        final FakeSender sender = new FakeSender(2);
+        send(OWN, 1, 1);
+        send(OWN, 1, 2);
+        assertEquals(0, pending.settled());
+        arrive(OWN, 1);
+        assertEquals(1, pending.settled());
+        arrive(SIBLING, 7);
+        assertEquals(1, pending.settled(), "a sibling's frame settles nothing");
+        pending.onLeadershipChanged(2);
+        pending.onNewLeader(2);
+        assertEquals(1, pending.resendMissing(sender));
+        assertEquals(2, pending.settled());
+        arrive(OWN, 2);
+        assertEquals(3, pending.settled());
+    }
 }

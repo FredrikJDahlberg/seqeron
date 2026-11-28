@@ -49,6 +49,12 @@ final class Session implements AutoCloseable {
     /** An ephemeral port: one cluster session, and no port of its own to allocate. */
     static final String DEFAULT_EGRESS_CHANNEL = "aeron:udp?endpoint=localhost:0";
 
+    /**
+     * How long own frames may stand still on a live queue before the session is closed to settle them: half the
+     * queue's stall timeout, and far above the time a frame takes to reach the queue.
+     */
+    static final long INGRESS_LOSS_TIMEOUT_MS = 10 * FrameLayer.CLUSTER_HEARTBEAT_INTERVAL_MS;
+
     /** How often an attempt to replace a lost session begins while the façade allows it. */
     static final long RECONNECT_INTERVAL_MS = 1_000;
 
@@ -102,6 +108,7 @@ final class Session implements AutoCloseable {
     private final GroupResolution groups;
     private final RecoveryStallFence recoveryStall;
     private final QueueStallFence queueStall;
+    private final IngressLossFence ingressLoss = new IngressLossFence(INGRESS_LOSS_TIMEOUT_MS);
     private final Payload payload = new Payload();
 
     private final long recoveryStallTimeoutMs;
@@ -396,6 +403,16 @@ final class Session implements AutoCloseable {
             return;
         }
         final long nowMs = Clocks.monotonicMs();
+        if (hasSession() &&
+            ingressLoss.isLost(nowMs, receiver.isCaughtUp(), pending.size(), pending.settled(),
+                               sender.clusterSessionId())) {
+            // Replaced or fenced on the next cycle; either closes this session, whose SessionClosed settles the rest.
+            sessionFault = pending.size() + " own frames stood still for >" + INGRESS_LOSS_TIMEOUT_MS +
+                "ms while the queue was live";
+            Logger.error(Logger.CoreComponent.Cluster, Logger.CoreEventCode.ClusterSessionError, null,
+                         "closing cluster session %d: %s", sender.clusterSessionId(), sessionFault);
+            return;
+        }
         if (!receiver.isCaughtUp()) {
             if (recoveryStall.onNotCaughtUp(nowMs, receiver.lastClusterSeqNo())) {
                 stalled(ClusterError.RECOVERY_STALLED, Logger.CoreEventCode.RecoveryStalled,

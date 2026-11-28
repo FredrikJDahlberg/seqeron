@@ -1310,9 +1310,11 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   `GroupDirectory`: names to masks and `groupId` to name. (`Application`, `Gateway`)
 
 A-4 and A-5 apply within one producer process. A restarted producer, or a standby promoted in its
-place, starts with nothing pending; and a frame lost with neither a leader change nor a session close
+place, starts with nothing pending. A frame lost with neither a leader change nor a session close
 (an ingress image that drops and rejoins within the session timeout) has no boundary to be counted
-against.
+against, so a producer makes one: once its pending frames have stood still for 10 s while it follows its
+queue live, it closes its session, and that session's `SessionClosed` settles them. (`Application` replaces
+the session; `Gateway` fences, and its standby is promoted.)
 
 ---
 

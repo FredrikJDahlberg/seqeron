@@ -38,8 +38,9 @@ namespace Org.Limitless.Seqeron.Sequencer.Client;
 /// <para>Limits: it lasts only as long as the process, so a promoted standby starts with nothing pending; it needs
 /// the producer to follow its own queue, and to call <see cref="ResendMissing"/> every duty cycle, which is how it
 /// learns the sender's session; loss with neither a leader change nor a session close (an ingress image that drops
-/// and rejoins within the session timeout) has no boundary and is not detected. <c>PendingSends.java</c>
-/// and <c>sequencer/client/PendingSends.hpp</c> are its twins; keep the three in step.</para>
+/// and rejoins within the session timeout) has no boundary and is not detected here: <see cref="Settled"/> lets the
+/// producer time it, and close its session to make one, as the façades do. <c>PendingSends.java</c> is its twin;
+/// keep the two in step.</para>
 /// </summary>
 public sealed class PendingSends : IIngressTracker
 {
@@ -68,6 +69,7 @@ public sealed class PendingSends : IIngressTracker
     // The last own session the queue showed closed.
     private long _closedSessionId = NoSession;
     private bool _faulted;
+    private long _settled;
 
     /// <summary>A tracker holding nothing, for one producer's own sends.</summary>
     /// <param name="capacity">frames that may be pending at once; each holds one
@@ -213,6 +215,12 @@ public sealed class PendingSends : IIngressTracker
     /// <summary>Frames tracked and not yet seen on the queue, missing ones included.</summary>
     public int Count => _size;
 
+    /// <summary>
+    /// How many frames have been seen on the queue or resent, ever: it moves whenever the pending frames make progress,
+    /// and stands still while the oldest waits.
+    /// </summary>
+    public long Settled => _settled;
+
     /// <summary>Latched: the count can no longer be trusted, so fence the producer.</summary>
     public bool IsFaulted => _faulted;
 
@@ -278,6 +286,7 @@ public sealed class PendingSends : IIngressTracker
         _termIds[to] = leadershipTermId;
         _lost[to] = false;
         _head = Slot(1);
+        _settled++;
     }
 
     // Drops the entry at index, moving the missing ones ahead of it up one slot to keep them in order.
@@ -295,5 +304,6 @@ public sealed class PendingSends : IIngressTracker
         }
         _head = Slot(1);
         _size--;
+        _settled++;
     }
 }

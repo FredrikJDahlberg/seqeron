@@ -44,8 +44,9 @@ import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
  * <p>Limits: it lasts only as long as the process, so a promoted standby starts with nothing pending; it
  * needs the producer to follow its own queue, and to call {@link #resendMissing} every duty cycle, which is how
  * it learns the sender's session; loss with neither a leader change nor a session close (an ingress image
- * that drops and rejoins within the session timeout) has no boundary and is not detected. The C++ twin is
- * {@code sequencer/client/PendingSends.hpp}; keep the two in step.
+ * that drops and rejoins within the session timeout) has no boundary and is not detected here: {@link #settled()}
+ * lets the producer time it, and close its session to make one, as the façades do. The C# twin is
+ * {@code Sequencer/Client/PendingSends.cs}; keep the two in step.
  */
 public final class PendingSends implements IngressTracker {
     private static final int SLOT_LENGTH = FrameLayer.MAX_INGRESS_LENGTH;
@@ -72,6 +73,7 @@ public final class PendingSends implements IngressTracker {
     /** The last own session the queue showed closed. */
     private long closedSessionId = NO_SESSION;
     private boolean faulted;
+    private long settled;
 
     /**
      * A tracker holding nothing, for one producer's own sends.
@@ -211,6 +213,14 @@ public final class PendingSends implements IngressTracker {
         return size;
     }
 
+    /**
+     * How many frames have been seen on the queue or resent, ever: it moves whenever the pending frames make progress,
+     * and stands still while the oldest waits.
+     */
+    public long settled() {
+        return settled;
+    }
+
     /** Latched: the count can no longer be trusted, so fence the producer. */
     public boolean isFaulted() {
         return faulted;
@@ -270,6 +280,7 @@ public final class PendingSends implements IngressTracker {
         termIds[to] = leadershipTermId;
         lost[to] = false;
         head = slot(1);
+        settled++;
     }
 
     /** Drops the entry at {@code index}, moving the missing ones ahead of it up one slot to keep them in order. */
@@ -285,5 +296,6 @@ public final class PendingSends implements IngressTracker {
         }
         head = slot(1);
         size--;
+        settled++;
     }
 }
