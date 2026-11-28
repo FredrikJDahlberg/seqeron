@@ -46,7 +46,8 @@ again. The service's own wait on the runtime is the cluster-clock timer, which `
 A node whose consensus module truncates its log below what it applied terminates itself
 too, which Aeron Cluster 1.53.2 does to a committed entry (`SequencerServer.truncatesAppliedLog`,
 `doc/architecture/fault-tolerance.md` §1.4), and so does one whose cluster snapshot failed before Aeron called `onTakeSnapshot`, which
-left it without the round its peers applied (`SequencerService.onServiceError`, §1.5).
+left it without the round its peers applied (`SequencerService.onServiceError`, §1.5), and so does one whose service
+callback threw (`SequencerService.halt`, §1.6).
 
 Besides forwarded ingress, the sequencer synthesizes its own frames on the same `clusterSeqNo` counter:
 `SessionClosed` (one per cluster session close: nothing from that session reaches the log after it),

@@ -170,7 +170,20 @@ The failure reaches the service container's error handler on the service thread 
 failure after its own returned looks the same, and is treated alike), applies nothing more, takes no snapshot, and exits the node with 70 (`ClusterSnapshotTest` breaks one member's archive
 connection to cause it). The restart replays the log, whose snapshot action it applies, and its peers keep quorum.
 
-### 1.6 Shutdown and restart
+### 1.6 A node whose service throws takes itself down
+
+Aeron advances the log position before it calls the service, and its container keeps the service running after a
+throw, so a callback that throws has dropped its entry. `SequencerService` catches any `Throwable` in
+`onSessionMessage`, `onSessionClose`, `onTimerEvent` and `onNewLeadershipTermEvent` (Aeron's
+`AgentTerminationException` passes through), logs the callback, the log position and the stack, applies nothing more,
+takes no snapshot, and exits the node with 70. The queue agent, which runs its own `Sequencer` over the same log, exits
+70 on any `Throwable` too.
+
+A fault in the `Sequencer` is deterministic, so every member stops at the same log position and the cluster stops
+with them. That is the intent: carrying on would leave the entry out of every queue without a trace. The entry is
+never skipped; [`ops.md`](../operations/ops.md), "A node that terminates itself", has the recovery.
+
+### 1.7 Shutdown and restart
 
 `clusterctl shutdown` runs on the leader. It publishes a `ClusterStopped` marker, waits (best effort) for it
 on the queue, then calls `ClusterTool.abort`. `SequencerServer` connects

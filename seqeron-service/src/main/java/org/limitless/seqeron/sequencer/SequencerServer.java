@@ -259,7 +259,8 @@ public final class SequencerServer {
      * @param terminationHook run when the consensus module or the service container terminates the node, but not
      *                        during {@link #stop()}
      * @param fatalHandler    run when the node cannot go on: its queue recording stopped, its Replayer failed, its
-     *                        log was truncated below what it applied, or a cluster snapshot skipped its service
+     *                        log was truncated below what it applied, a cluster snapshot skipped its service, or a
+     *                        service callback threw
      * @return the running node, which {@link #stop()} stops
      */
     public static SequencerServer launch(final Config config, final Runnable terminationHook,
