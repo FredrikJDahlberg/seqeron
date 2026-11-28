@@ -77,7 +77,7 @@ Where duplicates and losses come from, read from the code and not reproduced:
 
 | case | result |
 |---|---|
-| same member re-elected: `PendingSends` resends a reply, and `OutstandingWork` redispatches it before the resend is seen | duplicate |
+| same member re-elected: a reply still unseen when the gate reopens, lost and resent by `PendingSends` or only in flight, is dispatched again by `OutstandingWork` (`ExactlyOnceReplyPropertyTest`) | duplicate |
 | the old leader's replica resends a lost reply while the new leader redispatches it | duplicate |
 | an application restarts with the old session's frame still in flight | possible duplicate |
 | a gateway instance restarts and serves before its queue shows its `GatewayStarted` | possible duplicate |

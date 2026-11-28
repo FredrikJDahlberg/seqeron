@@ -45,6 +45,10 @@ testing {
                     if (project.hasProperty('knownAeronFaults')) {
                         systemProperty 'seqeron.knownAeronFaults', 'true'
                     }
+                    // -PknownDuplicates runs the tests of open-issues-plan 2.3 that fail until their fixes land.
+                    if (project.hasProperty('knownDuplicates')) {
+                        systemProperty 'seqeron.knownDuplicates', 'true'
+                    }
                     shouldRunAfter tasks.named('test')
                 }
             }

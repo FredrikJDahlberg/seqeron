@@ -66,6 +66,9 @@ archive (through `SequencerServer.launch`'s `serviceArchive` overload) is held t
 `PoisonEntryTest` has every `Sequencer` in the JVM throw at one heartbeat, a `RuntimeException` or an `Error`, through
 `Sequencer.injectFault`, and holds every member, each member's Replayer and a gateway host to raising a fatal, and no
 queue to carrying a frame of that entry or a later one.
+`ExactlyOnceIngressTest` reproduces the duplicates of `doc/records/plans/open-issues-plan.md` 2.3, cases 2 to 4, by
+leaving a frame appended on the leader and uncommitted while the next writer acts; it fails until their fixes land,
+so only `-PknownDuplicates` runs it.
 `SystemTestWatcher` fails
 a test on any error a driver, archive or consensus module logs, less the ones a test names and explains. It runs on
 JUnit 6, which `aeron-test-support` is built against, on cluster port base 9500, and in CI's `java integration` job;

@@ -65,6 +65,10 @@ subprojects {
         useJUnitPlatform()
         // Agrona's UnsafeBuffer needs the first to access jdk.internal.misc.Unsafe on JDK 21+, and its CRCs the second.
         jvmArgs '--add-opens=java.base/jdk.internal.misc=ALL-UNNAMED', '--add-opens=java.base/java.util.zip=ALL-UNNAMED'
+        // -PknownDuplicates runs the tests of open-issues-plan 2.3 that fail until their fixes land.
+        if (project.hasProperty('knownDuplicates')) {
+            systemProperty 'seqeron.knownDuplicates', 'true'
+        }
         finalizedBy 'jacocoTestReport'
     }
 
