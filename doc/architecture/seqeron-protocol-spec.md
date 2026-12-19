@@ -1340,6 +1340,13 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   submits another. A replica that sees another session's `ApplicationStarted` after its own MUST drop what it
   has pending, which **S-10** refuses, and MUST NOT submit another until a later term makes its own member
   leader, or, off the cluster, until it restarts. (`ApplicationBinding`, `PendingSends`)
+- **A-11. A gateway instance serves once its own `GatewayStarted` is on its queue.** A designated instance MUST
+  submit its `GatewayStarted` and MUST open its gate only once its queue shows that frame from its own session
+  with its own `gatewayId`. One from before it was submitted, or from another session, does not count. Case 3 of
+  **S-6** refuses the predecessor's session from that frame on, so every frame of it that will ever be sequenced
+  is already on the queue, and the instance acts on all of them. A stand-down clears it, and the next designation
+  submits another. A gate that closes of itself and reopens under the same designation needs none.
+  (`GatewayLifecycle`)
 
 A-4 and A-5 apply within one producer process. A restarted producer, or a standby promoted in its
 place, starts with nothing pending. A frame lost with neither a leader change nor a session close

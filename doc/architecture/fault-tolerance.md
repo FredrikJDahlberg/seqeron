@@ -535,7 +535,8 @@ starved of CPU, and a gateway host whose relay's member link is unrepaired, jitt
   against a leadership change or a session close, so a restarted producer, or a standby promoted in its place,
   starts with nothing pending. An application replica, restarted or newly leading, sends nothing again that an
   earlier session of its application got sequenced: it acts only once its `ApplicationStarted` is behind all of it
-  (spec **S-10**). What a producer process held unsent when it died is lost unless the producer can regenerate it.
+  (spec **S-10**), and a restarted gateway instance serves only once its own `GatewayStarted` is on its queue
+  (spec **A-11**). What a producer process held unsent when it died is lost unless the producer can regenerate it.
   (A frame lost within one process with neither boundary — an ingress image that drops and rejoins within the
   session timeout — the façades bound by closing the session once their pending frames have stood still for 10 s
   on a live queue.)
