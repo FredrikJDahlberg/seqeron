@@ -138,6 +138,14 @@ Order of work:
 5. The gateway gate.
 6. Check the hosted resend rule (H-17) across a host restart; not traced.
 7. Spec §16, `fault-tolerance.md` §7, `client-api.md`.
+8. **Report discarded frames.** A replica that another session's `ApplicationStarted` deposes drops its unconfirmed
+   frames (A-10) and says only how many, in the log, so an application cannot tell which unsolicited `Publish` was
+   lost; a hosted stub has already freed them at `Resolved` (H-17 covers only commands the host did not place). Give
+   the façade a callback naming what was dropped, in the three languages, and for the hosted façade an event to the
+   stub. `PendingSends` holds bytes and sequence numbers, not application ids, so it needs the frame's payload id or
+   a caller's token kept beside each pending frame. Decide first whether to do it at all: the contract today is that
+   an unsolicited `publish` is derived from state, and a report helps only an application that cannot derive it.
+   Test: a deposition under a flood names exactly the frames missing from the queue.
 
 Done when a producer killed and restarted mid-send, across a leader kill, leaves each frame on the queue exactly once,
 in every client language that confirms sends.
