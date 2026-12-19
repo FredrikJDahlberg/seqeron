@@ -1339,7 +1339,10 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   pending at a `LeadershipChanged`, or lost, is dropped rather than resent, since it names its term; the replica
   submits another. A replica that sees another session's `ApplicationStarted` after its own MUST drop what it
   has pending, which **S-10** refuses, and MUST NOT submit another until a later term makes its own member
-  leader, or, off the cluster, until it restarts. (`ApplicationBinding`, `PendingSends`)
+  leader, or, off the cluster, until it restarts. What it drops is lost, not resent: an unsolicited `Publish` the
+  façade had offered and the queue had not yet shown is never sequenced, and nothing tells the application which
+  (it is logged as a count), so an application derives such a publish from state and does not count on one in
+  flight at a deposition. A `Reply` is unaffected, since **A-2** redispatches it. (`ApplicationBinding`, `PendingSends`)
 - **A-11. A gateway instance serves once its own `GatewayStarted` is on its queue.** A designated instance MUST
   submit its `GatewayStarted` and MUST open its gate only once its queue shows that frame from its own session
   with its own `gatewayId`. One from before it was submitted, or from another session, does not count. Case 3 of
@@ -1701,6 +1704,10 @@ Where they differ:
   the request it answers, and nothing more. The one new rule is for a `Publish` the host refuses, which is a
   protocol fault and not a retry (**H-17**). A Gateway's commands lost at an edge belong to connections the same
   edge dropped.
+- **H-17 does not cover a deposition.** A `Publish` the host placed is freed by the stub at `Resolved`, but a replica
+  deposed by another session's `ApplicationStarted` drops the frames it had offered and the queue had not yet shown
+  (**A-10**), and neither the host nor the stub reports them. Unsolicited `Publish` commands in flight at that point
+  are at-most-once, as for a direct façade; the host logs only how many.
 - **`onActivated` returns a boolean.** The host's listener sends `Role(active, firstConnectionId)` and waits for
   the client's `Activated(opened)`, calling `keepAlive()` as it spins, then returns that value; `false` is retried
   on the next `doWork()`, as in a direct gateway. It blocks the host's duty cycle for as long as the client's dial
