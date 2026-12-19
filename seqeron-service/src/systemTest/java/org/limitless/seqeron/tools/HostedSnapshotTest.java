@@ -225,7 +225,10 @@ class HostedSnapshotTest {
      * The hosted pair is a follower. The leader is paused until the other two members elect, and again, until the
      * hosted member wins (no member is killed or restarted); then its own member is paused to depose it. At each
      * change the gate epoch must rise, a command under the previous epoch must be dropped by the host and never
-     * sequenced, and everything the client offered must be sequenced exactly once or counted as dropped.
+     * sequenced, and everything the client offered must be sequenced exactly once or counted as dropped. The frames a
+     * deposed leader's façade holds unconfirmed when the next leader's replica binds the application (S-10, A-10) are
+     * counted too: it discards them, since the new leader's replica answers for the application from there, and a
+     * marker, unlike a reply, is not redispatched.
      */
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
@@ -280,10 +283,10 @@ class HostedSnapshotTest {
         check("the client publishes nothing as a follower", lastNumber(client, "state: ", PUBLISHED) == published);
         check("it follows the new leader's markers", poll(() -> stateMarkers(client) >= markersBefore + 20));
         check("the stale marker was still never sequenced", client.lines("STALE MARKER SEQUENCED").isEmpty());
-        check("every marker the client offered was sequenced exactly once, or dropped by the host: published - " +
-              "epoch drops (the stale one apart) = sequenced", poll(() -> {
-                  return lastNumber(client, "state: ", PUBLISHED) - (lastNumber(host, "queue:", EPOCH_DROPS) - 1) ==
-                         lastNumber(client, "state: ", OWN);
+        check("every marker the client offered was sequenced exactly once, dropped by the host, or discarded by its " +
+              "façade at S-10: published - epoch drops (the stale one apart) - discarded = sequenced", poll(() -> {
+                  return lastNumber(client, "state: ", PUBLISHED) - (lastNumber(host, "queue:", EPOCH_DROPS) - 1)
+                         - discardedUnconfirmed(host) == lastNumber(client, "state: ", OWN);
               }));
         System.out.println(client.lastLine("state: "));
         check("none was sequenced out of order or twice", client.lines("OWN MARKER OUT OF ORDER").isEmpty());
@@ -532,6 +535,18 @@ class HostedSnapshotTest {
             leader.resume();
         }
         cluster.awaitLeader();
+    }
+
+    private static final Pattern DISCARDED = Pattern.compile("(\\d+) unconfirmed frames are not resent");
+
+    /** The frames the host's façade discarded because another session took its application (S-10), all together. */
+    private static long discardedUnconfirmed(final ClusterProcesses.Child child) {
+        long total = 0;
+        for (final String line : child.lines("unconfirmed frames are not resent")) {
+            final Matcher matcher = DISCARDED.matcher(line);
+            total += matcher.find() ? Long.parseLong(matcher.group(1)) : 0;
+        }
+        return total;
     }
 
     private static long lastNumber(final ClusterProcesses.Child child, final String contains, final Pattern pattern) {
