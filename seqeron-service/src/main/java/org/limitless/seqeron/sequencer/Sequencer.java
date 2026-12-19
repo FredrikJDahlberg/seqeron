@@ -197,7 +197,7 @@ public final class Sequencer implements SequencerSnapshot {
      */
     private static final class GatewayRow {
         final int gatewayId;
-        int gatewaySourceId;
+        final int gatewaySourceId;
         short preferenceRank;
         long boundSession = NO_BINDING;
 
@@ -612,8 +612,17 @@ public final class Sequencer implements SequencerSnapshot {
             }
             case SystemFrame.GATEWAY_REGISTERED -> {
                 gatewayRegisteredDecoder.wrap(buffer, bodyOffset, GatewayRegisteredDecoder.BLOCK_LENGTH, version);
-                return admitRow("GatewayRegistered", sessionId, gatewayRegisteredDecoder.gatewaySourceId(),
-                                gatewayRegisteredDecoder.groupId());
+                if (!admitRow("GatewayRegistered", sessionId, gatewayRegisteredDecoder.gatewaySourceId(),
+                              gatewayRegisteredDecoder.groupId())) {
+                    return false;
+                }
+                final GatewayRow row = rowFor(gatewayRegisteredDecoder.gatewayId());
+                if (row != null && row.gatewaySourceId != gatewayRegisteredDecoder.gatewaySourceId()) {
+                    return reject("GatewayRegistered moves gatewayId " + row.gatewayId + " from gatewaySourceId " +
+                                  row.gatewaySourceId + " to " + gatewayRegisteredDecoder.gatewaySourceId() +
+                                  "; an instance's gateway is fixed");
+                }
+                return true;
             }
             case SystemFrame.APPLICATION_REGISTERED -> {
                 applicationRegisteredDecoder.wrap(buffer, bodyOffset, ApplicationRegisteredDecoder.BLOCK_LENGTH,
@@ -1065,7 +1074,6 @@ public final class Sequencer implements SequencerSnapshot {
             gatewayRows.add(new GatewayRow(gatewayId, gatewaySourceId, preferenceRank));
             return;
         }
-        row.gatewaySourceId = gatewaySourceId;
         row.preferenceRank = preferenceRank;
     }
 

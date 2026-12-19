@@ -468,7 +468,7 @@ on one cluster session:
    `groupId`, the default queue, before it publishes anything else, and stops if it does not: the file's
    groups differ from the active ones, or another load holds the topology session.
 3. It reads that queue up to its `GroupsRegistered` and stops if a row's source was registered there
-   with another `groupId` (**S-8**). Every queue carries every system frame from activation on, and no
+   with another `groupId`, or its `gatewayId` with another `gatewaySourceId` (**S-8**). Every queue carries every system frame from activation on, and no
    row precedes activation (§9.2 condition 13), so the queue holds every earlier row, and **S-9** keeps
    any other from following.
 4. It publishes the gateway rows as one contiguous run in file order, with `remaining` counting down to
@@ -780,11 +780,14 @@ that a gateway's `connectionData` reaches every group.
 >    equals it is sequenced and changes nothing, so a topology file loaded again is accepted;
 > 3. a `GatewayRegistered` or `ApplicationRegistered` whose `groupId` is not an active group;
 > 4. a `GatewayRegistered` or `ApplicationRegistered` whose `gatewaySourceId` or `applicationSourceId`
->    an earlier sequenced row registered with another `groupId`.
+>    an earlier sequenced row registered with another `groupId`;
+> 5. a `GatewayRegistered` whose `gatewayId` an earlier sequenced row registered with another
+>    `gatewaySourceId`.
 
 A bit therefore never changes meaning. A group cannot be added, removed or renamed on an existing
 archive (§11), and a source cannot move to another group: its instances' state and snapshot files
-derive from the queue they read (**A-8**). A producer's masks stay valid for its life. A restarting node
+derive from the queue they read (**A-8**). Nor can an instance move to another gateway: its session binding
+and its gateway's designation are keyed on the pair. A producer's masks stay valid for its life. A restarting node
 replays the log from `clusterSeqNo` 1 and activates the groups at the same frame as before, and its
 replayer derives their history again.
 

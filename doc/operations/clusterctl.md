@@ -149,7 +149,7 @@ a row (spec §6.4):
 2. It publishes the `GroupsRegistered` and stops unless that frame appears: the sequencer refuses it while
    another `load-topology` holds the topology session, or when its groups differ from the active ones.
 3. It reads the default queue up to its `GroupsRegistered` and stops if a source in the file was registered
-   with another group: a source's group never changes (spec **S-8**). The topology session keeps any other
+   with another group, or an instance under another gateway: neither ever changes (spec **S-8**). The topology session keeps any other
    load from registering rows until the command closes its session.
 4. It publishes the rows, waits for every frame to appear on the default queue, in order, reports the first
    that does not as refused, and closes its session.
@@ -166,7 +166,7 @@ Anyone who can edit the file already has a shell on the member, but the JDK's de
 command until its groups are active, a `GatewayStarted` that arrives before the list is rejected (spec
 **S-6**), and a gateway publishes nothing until it finds its own row. Running it again is safe, and is how
 a deployment grows. A later file may add gateways, applications and protocols; its `<groups>` must equal
-the active ones, and it may not move a source to another group (spec **S-8**). Adding groups to a running
+the active ones, and it may not move a source to another group or an instance to another gateway (spec **S-8**). Adding groups to a running
 cluster is proposed ([`upgrade-model.md`](../records/plans/upgrade-model.md) §6). The sequencer de-duplicates rows on
 `gatewayId` and designates a gateway's bootstrap instance only once, so a file loaded again changes
 nothing. The first load holds up every member's queues for as long as its archive takes to start

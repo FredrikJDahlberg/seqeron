@@ -320,6 +320,24 @@ class SequencerTest {
         assertFalse(sequencer.sessionClosed(replaced, TIMESTAMP + 2), "and its own close promotes nothing");
     }
 
+    @Test
+    @DisplayName("S-8 case 5: a row that moves a listed instance to another gateway is refused, and one that keeps "
+                 + "it is accepted")
+    void
+    aRowMovingAnInstanceToAnotherGatewayIsRefused() {
+        assertTrue(sequencer.sequenceMessage(
+            ingress, 0, encodeIngressGatewayRegistered(ingress, 0, 5, SOURCE_ID, "GW-A", 0, 1), SESSION_ID, TIMESTAMP));
+        final long rejectedBefore = sequencer.rejectedFrameCount();
+        assertFalse(sequencer.sequenceMessage(
+            ingress, 0, encodeIngressGatewayRegistered(ingress, 0, 5, SECOND_SOURCE_ID, "GW-A", 0, 1), SESSION_ID,
+            TIMESTAMP));
+        assertEquals(rejectedBefore + 1, sequencer.rejectedFrameCount());
+        assertTrue(sequencer.sequenceMessage(ingress, 0,
+                                             encodeIngressGatewayRegistered(ingress, 0, 5, SOURCE_ID, "GW-A", 1, 1),
+                                             SESSION_ID, TIMESTAMP),
+                   "the same gateway, another rank");
+    }
+
     // -- Application binding (S-10) ----------------------------------------------
 
     private static final int APP_SOURCE_ID = 30;
