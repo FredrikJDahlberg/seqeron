@@ -68,8 +68,8 @@ archive (through `SequencerServer.launch`'s `serviceArchive` overload) is held t
 queue to carrying a frame of that entry or a later one.
 `ExactlyOnceIngressTest` holds the duplicates of `doc/records/plans/open-issues-plan.md` 2.3, cases 2 to 4, fixed, by
 leaving a frame appended on the leader and uncommitted while the next writer may act: a new leader's replica and a
-restarted one reply once (spec S-10); the gateway's case fails until its fix lands, so only `-PknownDuplicates` runs
-it.
+restarted one reply once (spec S-10), and a restarted gateway instance serves only once its own `GatewayStarted` is on
+its queue, so every frame its predecessor's session placed is already there.
 `SystemTestWatcher` fails
 a test on any error a driver, archive or consensus module logs, less the ones a test names and explains. It runs on
 JUnit 6, which `aeron-test-support` is built against, on cluster port base 9500, and in CI's `java integration` job;

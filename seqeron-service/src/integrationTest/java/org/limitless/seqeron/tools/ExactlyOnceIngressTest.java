@@ -21,7 +21,6 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,8 +37,7 @@ import org.limitless.seqeron.sequencer.client.IngressPublisher;
 /**
  * Duplicates a producer's frames could suffer across a failover or a restart (doc/records/plans/open-issues-plan.md,
  * 2.3, cases 2 to 4). Each leaves a frame appended on the leader and uncommitted, by cutting the leader off, and then
- * gives the next writer the chance to act before that frame's fate is known. The gateway's case fails until its fix
- * lands, so only {@code -PknownDuplicates} runs it.
+ * gives the next writer the chance to act before that frame's fate is known.
  *
  * <p>A restarted process is modelled by a successor started, and connected, before the cut and left idle until its
  * predecessor closes: while the leader commits nothing, no new session could open. It knows nothing its predecessor
@@ -134,7 +132,6 @@ class ExactlyOnceIngressTest {
 
     @Test
     @InterruptAfter(120)
-    @EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
     void aRestartedGatewayServesOnlyOnceItsPredecessorsFramesAreOnItsQueue() {
         cluster.withGateway(GATEWAY_ID, GATEWAY_SOURCE_ID, GATEWAY_NAME, true);
         cluster.startAll();
@@ -151,9 +148,13 @@ class ExactlyOnceIngressTest {
         final long sentUntil = System.currentTimeMillis() + SEND_MS;
         drive(() -> System.currentTimeMillis() >= sentUntil, predecessor::doWork);
         predecessor.close();
-        drive(() -> successor.seenAtActivation >= 0, successor::doWork);
+        // The successor's GatewayStarted commits behind the predecessor's frame, so it cannot serve before the
+        // followers copy the log again.
+        final long closedUntil = System.currentTimeMillis() + SEND_MS;
+        drive(() -> System.currentTimeMillis() >= closedUntil, successor::doWork);
+        assertEquals(-1, successor.seenAtActivation, "it served with the predecessor's frame uncommitted");
         followersCopyNoLog(leader, false);
-        drive(() -> successor.predecessorFrame >= 0, successor::doWork);
+        drive(() -> successor.seenAtActivation >= 0 && successor.predecessorFrame >= 0, successor::doWork);
 
         assertTrue(successor.predecessorFrame <= successor.seenAtActivation,
                    "it served at clusterSeqNo " + successor.seenAtActivation + ", before its predecessor's frame at " +

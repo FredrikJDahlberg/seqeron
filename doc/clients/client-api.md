@@ -290,7 +290,7 @@ calls them only if the listener has them (the concepts require just the former).
 | listener callback | trigger |
 |---|---|
 | `onGroupsResolved(GroupDirectory)` | the group table, once, before the first `onActivated` ([Groups](#groups)) |
-| `onActivated(firstConnectionId)` | designated active: open the edge |
+| `onActivated(firstConnectionId)` | designated active, and this instance's own `GatewayStarted` is on the queue: open the edge |
 | `onStandby()` | another instance designated, or this one fenced while serving: close the edge |
 | `onSequenced(Payload)` | application payload, in order |
 | `onConnectionOpened` / `onConnectionClosed` | this logical gateway's connection lifecycle from the log, whichever instance issued it — used to rebuild per-connection state during replay, and the only signal for a client that drops without logging out |

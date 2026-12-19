@@ -76,6 +76,8 @@ class GatewayConnectionsTest {
     private void serve() {
         lifecycle.onGatewayActive(MY_ID);
         assertEquals(1, lifecycle.advance());
+        lifecycle.onGatewayStarted();
+        assertEquals(1, lifecycle.advance());
     }
 
     @Test

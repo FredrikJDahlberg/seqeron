@@ -22,6 +22,7 @@ import org.limitless.seqeron.sbe.frame.ConnectionOpenedDecoder;
 import org.limitless.seqeron.sbe.frame.ConnectionOpenedEncoder;
 import org.limitless.seqeron.sbe.frame.GatewayActiveDecoder;
 import org.limitless.seqeron.sbe.frame.GatewayRegisteredDecoder;
+import org.limitless.seqeron.sbe.frame.GatewayStartedDecoder;
 import org.limitless.seqeron.sbe.frame.GatewayStartedEncoder;
 import org.limitless.seqeron.sbe.frame.MessageHeaderDecoder;
 import org.limitless.seqeron.sbe.frame.SnapshotEndDecoder;
@@ -149,6 +150,7 @@ public final class Gateway implements AutoCloseable {
 
     private final ExpandableArrayBuffer body = new ExpandableArrayBuffer(256);
     private final GatewayStartedEncoder gatewayStarted = new GatewayStartedEncoder();
+    private final GatewayStartedDecoder gatewayStartedRow = new GatewayStartedDecoder();
     private final ConnectionOpenedEncoder connectionOpened = new ConnectionOpenedEncoder();
     private final ConnectionClosedEncoder connectionClosed = new ConnectionClosedEncoder();
     private final ConnectionOpenedDecoder connectionOpenedIn = new ConnectionOpenedDecoder();
@@ -514,6 +516,15 @@ public final class Gateway implements AutoCloseable {
                     snapshots.stopPublishing();
                     // S-6 refuses whatever this instance's session sends from here on, resends included.
                     session.discardUnconfirmed("gateway instance " + gatewayActive.gatewayId() + " is designated");
+                }
+                break;
+            case SystemFrame.GATEWAY_STARTED:
+                if (event.sourceSessionId() == session.clusterSessionId()) {
+                    gatewayStartedRow.wrap(event.buffer(), event.payloadOffset(), GatewayStartedDecoder.BLOCK_LENGTH,
+                                           MessageHeaderDecoder.SCHEMA_VERSION);
+                    if (gatewayStartedRow.gatewayId() == lifecycle.gatewayId()) {
+                        lifecycle.onGatewayStarted();
+                    }
                 }
                 break;
             case SystemFrame.SNAPSHOT_STARTED:

@@ -271,8 +271,10 @@ With no eligible sibling, the sequencer synthesizes nothing, and the gateway has
 one starts.
 
 On the instance, `GatewayLifecycle` follows the most recent `GatewayActive` for its gateway rather than
-latching the first, publishes `GatewayStarted` before calling `onActivated`, and stands down without
-publishing when a sibling is named.
+latching the first, publishes `GatewayStarted`, calls `onActivated` only once its own `GatewayStarted` is on the
+queue, and stands down without publishing when a sibling is named. By then the sequencer refuses its predecessor's
+session (S-6), so every frame of it that will ever be sequenced is on the queue: none of it is still in flight
+when the instance starts to serve.
 
 ### 2.3 Connections across a handover
 
