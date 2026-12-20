@@ -268,6 +268,7 @@ From `disk-load-plan.md`; each needs a measurement before a design *(not recheck
 | fault | state | action |
 |---|---|---|
 | a committed entry can be lost when a follower restarts and the leader is then cut off | the member that applied it exits with 70; the loss remains | report or follow upstream; run `-PknownAeronFaults` on each upgrade |
+| a follower can stay out of the cluster until it is restarted, if the leader stops just as the follower joins its log. The consensus module has the log's image and waits for its service (`awaitServicesReady`); the service waits for the same image (`awaitImage`), which has apparently gone. Neither wait ends | open; the code is the same in 1.53.2 and 1.54.4. Seen once, in `FailoverPropertyTest` on 2026-12-20, then not in 10 runs. `seqeron_cluster_election_state` stays at 15 and `seqeron_cluster_commit_position` stands still, but nothing alerts on either | a member that exits with 70 when it stays in `FOLLOWER_CATCHUP_AWAIT` or `FOLLOWER_LOG_AWAIT` well past the leader heartbeat timeout, which otherwise ends both; first a test that stops the leader at that moment |
 | a leader whose clock steps back leads on and holds the cluster heartbeat; up to 1.53.2 it terminated past 10 s | the member exits with 70 past 10 s (`SteppedBackGuard`); documented: slew, never step | recheck on each upgrade |
 
 ## 7. Undecided and housekeeping
