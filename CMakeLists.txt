@@ -126,12 +126,23 @@ if(Java_JAVA_EXECUTABLE)
 
     if(NOT EXISTS "${SBE_JAR}")
         message(STATUS "Downloading SBE tool ${SBE_VERSION}…")
-        file(DOWNLOAD
-            "https://repo1.maven.org/maven2/uk/co/real-logic/sbe-all/${SBE_VERSION}/sbe-all-${SBE_VERSION}.jar"
-            "${SBE_JAR}"
-            TLS_VERIFY ON
-            SHOW_PROGRESS
-        )
+        # Maven Central refuses a busy CI network at times (429), and file(DOWNLOAD) keeps the refusal's page as the
+        # jar. Such a refusal (curl's 22) is tried again. A build that never runs the tool does without it.
+        set(SBE_JAR_URL "https://repo1.maven.org/maven2/uk/co/real-logic/sbe-all/${SBE_VERSION}/sbe-all-${SBE_VERSION}.jar")
+        foreach(wait_s IN ITEMS 5 15 30 0)
+            file(DOWNLOAD "${SBE_JAR_URL}" "${SBE_JAR}" TLS_VERIFY ON SHOW_PROGRESS STATUS sbe_download)
+            list(GET sbe_download 0 sbe_download_code)
+            if(sbe_download_code EQUAL 0)
+                break()
+            endif()
+            file(REMOVE "${SBE_JAR}")
+            if(NOT sbe_download_code EQUAL 22 OR wait_s EQUAL 0)
+                message(WARNING "SBE tool ${SBE_VERSION} not downloaded (${sbe_download}): codecs cannot be "
+                                "generated or checked until it is. Configure again to retry.")
+                break()
+            endif()
+            execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${wait_s})
+        endforeach()
     endif()
 
     # A parent build that adds this one generates its own schemas with the same downloaded tool.
