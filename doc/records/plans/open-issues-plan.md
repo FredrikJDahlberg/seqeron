@@ -150,19 +150,19 @@ Order of work:
 Done when a producer killed and restarted mid-send, across a leader kill, leaves each frame on the queue exactly once,
 in every client language that confirms sends.
 
-#### Two duplicates still open
+#### Two more duplicates
 
-Found 2026-12-20 by reading the code. Each has a test that fails until its fix lands, run only with
-`-PknownDuplicates`: `ExactlyOnceReplyPropertyTest`'s second property, and `HostedCppStubTest`'s
-`aCppStubResendsNothingOnceAnotherReplicaHasTakenTheApplication`, which also needs `HOSTED_PROBE`.
+Found 2026-12-20 by reading the code. The first is fixed; `ExactlyOnceReplyPropertyTest`'s second property covers it.
+The second is open: `HostedCppStubTest`'s `aCppStubResendsNothingOnceAnotherReplicaHasTakenTheApplication` fails until
+its fix lands, and runs only with `-PknownDuplicates` and `HOSTED_PROBE`.
 
 | case | cause |
 |---|---|
 | **Gap recovery.** The leader's replica loses its place on the queue with a reply in flight, catches up and dispatches the request again | falling behind shuts the gate, so `onNotLeader()` forgets the dispatch. The session and term are unchanged, so `ApplicationBinding.isBound` still holds and the gate reopens without looking at `PendingSends`. Step 3's drain looked; step 4 (`384e6b99`) removed it. Rare: an eviction from the queue rests longer than the session timeout, so it takes a short gap with the reply still in flight. Reproduced in the model only |
 | **Stale hosted resend.** A C++ stub resends a `Publish` after another member has led and published the same from state | the stub keeps what the host dropped at an edge (H-17) until its gate next opens, whoever led in between. A direct replica drops its pending frames on a takeover (A-10). Reproduced on a cluster: all 16 commands retained were sequenced after the takeover |
 
-The first is fixed the same way whatever is decided below: the gate also waits for nothing pending before it reopens, in
-Java and C#, and A-10 says so.
+The fix of the first holds whatever is decided below: the gate also waits for nothing pending before it reopens
+(`ApplicationBinding.mayOpen`, Java and C#; A-10).
 
 #### Alternative: an `Application` drops at an election instead of resending
 
@@ -215,10 +215,10 @@ host tell the stub of a takeover, and have the stub discard what it retained.
 
 Order of work, if taken:
 
-1. Failing tests for the two duplicates above. Written.
-2. The gap-recovery fix.
-3. Drop instead of resend in the Java and C# `Application`; extend `ExactlyOnceReplyPropertyTest` with gap recovery and
-   an unsolicited publish derived from state.
+1. Failing tests for the two duplicates above. Done.
+2. The gap-recovery fix. Done.
+3. Drop instead of resend in the Java and C# `Application`; extend `ExactlyOnceReplyPropertyTest` with an
+   unsolicited publish derived from state.
 4. Retire the stub's retention, and change H-4, H-17 and §17.5.
 5. A-5, A-10, `fault-tolerance.md` §5 and §7, and `client-api.md`, with the derive-from-state requirement. Update the
    tests that count an `Application`'s markers across an election.

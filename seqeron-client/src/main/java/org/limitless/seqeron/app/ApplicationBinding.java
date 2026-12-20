@@ -55,6 +55,20 @@ final class ApplicationBinding {
         return boundSession == session && boundTerm == term;
     }
 
+    /**
+     * Whether the gate may be open. A shut one opens only once the replica is bound and nothing it sent is still
+     * unseen: a replica that lost its place on the queue is bound all along, and a reply in flight would be sent again.
+     * @param live       whether the replica is caught up and holds a session
+     * @param isOpen     whether the gate is open now
+     * @param hasPending whether a frame of its own has not been on its queue yet
+     * @param session    the cluster session it holds
+     * @param term       the term of its queue's latest {@code LeadershipChanged}
+     */
+    boolean mayOpen(final boolean live, final boolean isOpen, final boolean hasPending, final long session,
+                    final long term) {
+        return live && !takenOver && (isOpen || (!hasPending && isBound(session, term)));
+    }
+
     /** Whether another session has taken the application, and this replica may not ask again yet. */
     boolean isTakenOver() {
         return takenOver;

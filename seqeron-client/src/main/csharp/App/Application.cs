@@ -144,7 +144,7 @@ public sealed class Application : IDisposable
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
-        // It opens only once this replica's ApplicationStarted is on the queue (S-10).
+        // It opens only once this replica's ApplicationStarted is on the queue (S-10), and nothing it sent is unseen.
         long clusterSession = _session.ClusterSessionId;
         long term = _session.LeadershipTermId;
         bool live = _session.IsCaughtUp && _session.HasSession;
@@ -155,7 +155,7 @@ public sealed class Application : IDisposable
             work += SendStarted(clusterSession, term);
         }
         LeaderGate.Transition transition =
-            _gate.Update(live && !_binding.IsTakenOver && (_gate.IsOpen || _binding.IsBound(clusterSession, term)),
+            _gate.Update(_binding.MayOpen(live, _gate.IsOpen, _session.HasPending, clusterSession, term),
                          _session.CurrentLeaderMemberId);
         if (transition != LeaderGate.Transition.None)
         {

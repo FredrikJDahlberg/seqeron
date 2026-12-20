@@ -1335,7 +1335,9 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   pending, a replica MUST submit an `ApplicationStarted` naming its application, its member (−1 off the
   cluster) and the term of its queue's latest `LeadershipChanged`, and MUST open its gate only once its queue
   shows that frame from its own session (**S-10**). Every frame the application's earlier sessions will ever
-  have sequenced is then behind it, so A-2 dispatches nothing they answered. An `ApplicationStarted` still
+  have sequenced is then behind it, so A-2 dispatches nothing they answered. A gate that closes of itself, the
+  replica having lost its place on the queue, needs no new one, but MUST NOT reopen while a frame of the replica's own
+  is pending, or A-2 would dispatch again a request whose reply is in flight. An `ApplicationStarted` still
   pending at a `LeadershipChanged`, or lost, is dropped rather than resent, since it names its term; the replica
   submits another. A replica that sees another session's `ApplicationStarted` after its own MUST drop what it
   has pending, which **S-10** refuses, and MUST NOT submit another until a later term makes its own member

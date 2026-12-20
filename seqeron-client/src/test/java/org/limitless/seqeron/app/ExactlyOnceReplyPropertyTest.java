@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.limitless.seqeron.helpers.SplitMix64;
@@ -40,8 +39,7 @@ import org.limitless.seqeron.sequencer.client.PendingSends;
  * other than the log's.
  *
  * <p>The second property also has the replica lose its place on the queue and recover it, which shuts the gate with no
- * election behind it. It fails today: the gate reopens under the same binding with a reply still in flight, whose
- * request is dispatched again. It runs only with {@code -PknownDuplicates}.
+ * election behind it: it stays bound throughout, so the gate must wait for what is in flight before it reopens.
  *
  * <p>Checked once the faults stop and everything has drained: every request has exactly one reply in the log.
  */
@@ -127,7 +125,6 @@ class ExactlyOnceReplyPropertyTest {
         run(seed, 0);
     }
 
-    @EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
     @ParameterizedTest(name = "seed {0}")
     @ValueSource(longs = { 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597 })
     void repliesToEveryRequestOnceAcrossReElectionsAndQueueGaps(final long seed) {
@@ -196,8 +193,7 @@ class ExactlyOnceReplyPropertyTest {
                 binding.onStartSent(SESSION);
             }
         }
-        if (gate.update(caughtUp && !binding.isTakenOver() && (gate.isOpen() || binding.isBound(SESSION, queueTerm)),
-                        MEMBER) == LeaderGate.Transition.CLOSED) {
+        if (gate.update(binding.mayOpen(caughtUp, gate.isOpen(), pending.size() > 0, SESSION, queueTerm), MEMBER) == LeaderGate.Transition.CLOSED) {
             work.onNotLeader();
         }
         if (gate.isOpen()) {

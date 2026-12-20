@@ -179,7 +179,7 @@ public final class Application implements AutoCloseable {
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
-        // It opens only once this replica's ApplicationStarted is on the queue (S-10).
+        // It opens only once this replica's ApplicationStarted is on the queue (S-10), and nothing it sent is unseen.
         final long clusterSession = session.clusterSessionId();
         final long term = session.leadershipTermId();
         final boolean live = session.isCaughtUp() && session.hasSession();
@@ -189,7 +189,7 @@ public final class Application implements AutoCloseable {
             work += sendStarted(clusterSession, term);
         }
         final LeaderGate.Transition transition =
-            gate.update(live && !binding.isTakenOver() && (gate.isOpen() || binding.isBound(clusterSession, term)),
+            gate.update(binding.mayOpen(live, gate.isOpen(), session.hasPending(), clusterSession, term),
                         session.currentLeaderMemberId());
         if (transition != LeaderGate.Transition.NONE) {
             listener.onLeadershipChanged(transition == LeaderGate.Transition.OPENED);

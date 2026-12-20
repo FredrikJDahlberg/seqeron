@@ -39,6 +39,20 @@ class ApplicationBindingTest {
     }
 
     @Test
+    @DisplayName("a shut gate opens only for a live replica that is bound with nothing pending; an open one stays open")
+    void aShutGateWaitsForWhatIsPending() {
+        binding.onStartSent(SESSION);
+        assertFalse(binding.mayOpen(true, false, false, SESSION, TERM), "not bound yet");
+        binding.onApplicationStarted(SESSION, TERM, SESSION);
+        assertTrue(binding.mayOpen(true, false, false, SESSION, TERM));
+        assertFalse(binding.mayOpen(true, false, true, SESSION, TERM), "a reply is in flight");
+        assertTrue(binding.mayOpen(true, true, true, SESSION, TERM), "an open gate has replies in flight");
+        assertFalse(binding.mayOpen(false, true, false, SESSION, TERM), "not live");
+        binding.onApplicationStarted(OTHER, TERM + 1, SESSION);
+        assertFalse(binding.mayOpen(true, true, false, SESSION, TERM), "taken over");
+    }
+
+    @Test
     @DisplayName("history replayed before the replica first asked is its predecessors', not a takeover")
     void historyIsNoTakeover() {
         assertFalse(binding.onApplicationStarted(OTHER, TERM, SESSION));

@@ -62,6 +62,19 @@ internal sealed class ApplicationBinding
         return _boundSession == session && _boundTerm == term;
     }
 
+    /// <summary>Whether the gate may be open. A shut one opens only once the replica is bound and nothing it sent is
+    /// still unseen: a replica that lost its place on the queue is bound all along, and a reply in flight would be sent
+    /// again.</summary>
+    /// <param name="live">whether the replica is caught up and holds a session</param>
+    /// <param name="isOpen">whether the gate is open now</param>
+    /// <param name="hasPending">whether a frame of its own has not been on its queue yet</param>
+    /// <param name="session">the cluster session it holds</param>
+    /// <param name="term">the term of its queue's latest <c>LeadershipChanged</c></param>
+    public bool MayOpen(bool live, bool isOpen, bool hasPending, long session, long term)
+    {
+        return live && !_takenOver && (isOpen || (!hasPending && IsBound(session, term)));
+    }
+
     /// <summary>An <c>ApplicationStarted</c> for this replica's application off its queue.</summary>
     /// <param name="session">the session it bound</param>
     /// <param name="term">the term it names</param>

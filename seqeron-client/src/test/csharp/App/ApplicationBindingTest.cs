@@ -38,6 +38,21 @@ public class ApplicationBindingTest
         Assert.True(_binding.ShouldStart(true, Other, Term));
     }
 
+    [Fact(DisplayName =
+              "a shut gate opens only for a live replica that is bound with nothing pending; an open one stays open")]
+    public void AShutGateWaitsForWhatIsPending()
+    {
+        _binding.OnStartSent(Session);
+        Assert.False(_binding.MayOpen(true, false, false, Session, Term));
+        _binding.OnApplicationStarted(Session, Term, Session);
+        Assert.True(_binding.MayOpen(true, false, false, Session, Term));
+        Assert.False(_binding.MayOpen(true, false, true, Session, Term));
+        Assert.True(_binding.MayOpen(true, true, true, Session, Term));
+        Assert.False(_binding.MayOpen(false, true, false, Session, Term));
+        _binding.OnApplicationStarted(Other, Term + 1, Session);
+        Assert.False(_binding.MayOpen(true, true, false, Session, Term));
+    }
+
     [Fact(DisplayName = "history replayed before the replica first asked is its predecessors', not a takeover")]
     public void HistoryIsNoTakeover()
     {
