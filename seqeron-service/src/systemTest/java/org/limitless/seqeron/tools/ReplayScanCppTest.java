@@ -73,9 +73,12 @@ class ReplayScanCppTest {
         final long index = Long.parseLong(resume.group(1));
         final Matcher resumed = match(scan, "resumed state=", RESUMED);
         assertEquals("Done", resumed.group(1));
-        assertEquals(frames - index, Long.parseLong(resumed.group(2)), "a resume delivers the frames from its own");
+        // The cluster heartbeat may add a frame between the two reads.
+        final long added = Long.parseLong(resumed.group(4)) - Long.parseLong(full.group(4));
+        assertTrue(added >= 0, "a resume ends no earlier than the full read: " + added);
+        assertEquals(frames - index + added, Long.parseLong(resumed.group(2)),
+                     "a resume delivers the frames from its own");
         assertEquals(resume.group(3), resumed.group(3), "and starts on the frame it asked for");
-        assertEquals(full.group(4), resumed.group(4), "and ends where the full read did");
 
         final Matcher bogus = match(scan, "bogus state=", BOGUS);
         assertEquals("Failed", bogus.group(1), "a position that is no frame boundary is refused");
