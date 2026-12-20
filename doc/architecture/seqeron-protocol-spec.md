@@ -1643,8 +1643,9 @@ concern the listener apply unchanged.
   judges a replay by its publication's limit (`AeronReplayer.replayProgress`). Half the timeout puts
   `CLIENT_STALLED` ahead of the façade's own `QUEUE_STALLED`: the façade checks that fence only in `doWork()`, which
   cannot run during the spin, and counts from a `ClusterHeartbeat` dispatched at most a heartbeat period before the
-  spin began. The host then waits for a new `Attach`, which restores and replays from scratch: a restarted client
-  has no state, so the façade never resumes mid-stream.
+  spin began. The host then waits for a new `Attach`, which starts a new façade (**H-8**). A restarted client has no
+  state, so that façade never resumes mid-stream: it restores the newest confirmed snapshot and replays the rest, or
+  replays the whole queue where there is no snapshot, as for a Consumer.
 - **H-10. `clientTimeoutMs` MUST NOT exceed `sequencer.sessionTimeoutMs`** (default 5 s), so a hung client costs a
   gateway's pair no longer to hand over than a hung direct gateway does. In return the host's duty cycle keeps the
   cluster session alive while a client callback runs, and so does its wait in a snapshot cut (**H-6**); a slow
