@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.limitless.seqeron.helpers.SplitMix64;
@@ -37,6 +38,10 @@ import org.limitless.seqeron.sequencer.client.PendingSends;
  * discards the ingress it had not read. A frame sent before the replica hears of the new term is placed and dropped,
  * or refused until the {@code NewLeader}. The model sequencer refuses an {@code ApplicationStarted} that names a term
  * other than the log's.
+ *
+ * <p>The second property also has the replica lose its place on the queue and recover it, which shuts the gate with no
+ * election behind it. It fails today: the gate reopens under the same binding with a reply still in flight, whose
+ * request is dispatched again. It runs only with {@code -PknownDuplicates}.
  *
  * <p>Checked once the faults stop and everything has drained: every request has exactly one reply in the log.
  */
@@ -77,8 +82,11 @@ class ExactlyOnceReplyPropertyTest {
     private long logTerm = -1;
     private boolean oldTermTakesIngress;
     private int applied;
-    /** The receiver went live once it reached the tip, and stays live: the queue never gaps here. */
+    /** The receiver went live once it reached the tip, and stays live until it loses its place. */
     private boolean caughtUp;
+    /** The receiver found a gap: it dispatches nothing and is not caught up until the next duty cycle. */
+    private boolean gap;
+    private int gapsWhileReplying;
     /** The term of the latest {@code LeadershipChanged} the replica applied. */
     private long queueTerm = -1;
     private long nextRequest = 1;
@@ -116,6 +124,19 @@ class ExactlyOnceReplyPropertyTest {
     @ParameterizedTest(name = "seed {0}")
     @ValueSource(longs = { 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597 })
     void repliesToEveryRequestOnceAcrossReElections(final long seed) {
+        run(seed, 0);
+    }
+
+    @EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
+    @ParameterizedTest(name = "seed {0}")
+    @ValueSource(longs = { 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597 })
+    void repliesToEveryRequestOnceAcrossReElectionsAndQueueGaps(final long seed) {
+        run(seed, 6);
+        assertTrue(gapsWhileReplying > 0, "the run opened no gap with a reply in flight");
+    }
+
+    /** @param gapPercent how many of a hundred steps lose the replica's place on the queue, once it follows live */
+    private void run(final long seed, final int gapPercent) {
         rng = new SplitMix64(seed);
         appended.add(new Entry(Kind.LEADER, clusterTerm));
         for (int step = 0; step < STEPS; step++) {
@@ -130,6 +151,8 @@ class ExactlyOnceReplyPropertyTest {
                 dutyCycle(rng.roll(4));
             } else if (action < 88) {
                 elect();
+            } else if (action < 88 + gapPercent) {
+                loseQueue();
             } else {
                 newLeader();
             }
@@ -158,10 +181,13 @@ class ExactlyOnceReplyPropertyTest {
 
     /** {@code Application.doWork} over {@code Session.doWork}, then the application's dispatch. */
     private void dutyCycle(final int entries) {
-        for (int k = entries; k > 0 && applied < log.size(); k--) {
-            apply(log.get(applied++));
+        if (!gap) {
+            for (int k = entries; k > 0 && applied < log.size(); k--) {
+                apply(log.get(applied++));
+            }
+            caughtUp |= applied == log.size();
         }
-        caughtUp |= applied == log.size();
+        gap = false;
         pending.resendMissing(sender);
         if (!gate.isOpen() && pending.size() == 0 && binding.shouldStart(caughtUp, SESSION, queueTerm)) {
             startEncoder.wrap(startBody, 0).applicationSourceId(SOURCE_ID).memberId(MEMBER).leadershipTermId(queueTerm);
@@ -237,6 +263,15 @@ class ExactlyOnceReplyPropertyTest {
         clusterTerm += 1 + rng.roll(2);
         appended.add(new Entry(Kind.LEADER, clusterTerm));
         oldTermTakesIngress = rng.roll(2) == 0;
+    }
+
+    /** A queue gap: {@code ReplayerRecovery} revokes {@code isCaughtUp()} until its replay reaches the tip again. */
+    private void loseQueue() {
+        if (caughtUp) {
+            gapsWhileReplying += gate.isOpen() && pending.size() > 0 ? 1 : 0;
+            caughtUp = false;
+            gap = true;
+        }
     }
 
     private void newLeader() {

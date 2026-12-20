@@ -23,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -32,7 +33,9 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class HostedCppStubTest {
     private static final String HOST = "org.limitless.seqeron.proxy.ClientProxy";
+    private static final String TEST_APPLICATION = "org.limitless.seqeron.tools.TestApplication";
     private static final int SOURCE_ID = 16;
+    private static final int MAX_ELECTIONS = 8;
     private static final int WINDOW = 1024;
     private static final int MARKERS = 20_000;
     private static final int TIMEOUT_SECS = 60;
@@ -472,6 +475,79 @@ class HostedCppStubTest {
         System.out.println(gateway.lastLine("queue:"));
         System.out.println(client.lastLine("state: "));
         assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    /**
+     * A stub must not send again what it published before another replica took the application (A-10), as a direct
+     * façade does not. The stub floods on the leader, with a direct replica on each other member. The leader is paused
+     * until deposed, so the host drops what it had queued and the stub retains it; a direct replica binds the
+     * application and leads. Leadership then returns to the stub's member, and the stub publishes the rest.
+     *
+     * <p>Fails today: the stub resends what it retained first (H-17), whoever led in between. An application that
+     * derives its publishes from state has by then published them from the other replica. Runs only with
+     * {@code -PknownDuplicates}.
+     */
+    @EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
+    @Test
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
+    void aCppStubResendsNothingOnceAnotherReplicaHasTakenTheApplication() {
+        for (int m = 0; m < ClusterProcesses.MEMBERS; m++) {
+            if (m != hostMember) {
+                cluster.harness("app-" + m, m, TEST_APPLICATION, null, "probe.sourceId=" + SOURCE_ID,
+                                "probe.snapshotDir=" + baseDir.resolve("snap-app-" + m))
+                    .awaitLine("Caught up", Duration.ofSeconds(TIMEOUT_SECS));
+            }
+        }
+        startHost("proxy.spin=true", "proxy.commandWindow=" + WINDOW, "proxy.pendingCapacity=4",
+                  "proxy.placePerCycle=2");
+        startClient("--flood", "1", "--max-markers", "" + MARKERS);
+        check("the stub offered markers", poll(() -> number(client, "state: ", PUBLISHED) >= 2000));
+
+        // 1. Another member leads, and its replica takes the application.
+        int pauses = 0;
+        do {
+            pauseLeaderUntilDeposed();
+        } while (cluster.awaitLeader() == hostMember && ++pauses < MAX_ELECTIONS);
+        check("another member leads", cluster.awaitLeader() != hostMember);
+        check("the stub's gate closed", poll(() -> client.lastLine("leading -").contains("not leading")));
+        check("another replica took the application", poll(() -> host.lastLine(" took application ") != null));
+        sleep(STATE_SETTLE_MS);
+        final long publishedBefore = number(client, "state: ", PUBLISHED);
+        final long ownBefore = number(client, "state: ", OWN);
+        check("markers are left to publish (" + publishedBefore + ")", publishedBefore < MARKERS);
+        check("the host dropped commands at the edge", number(host, "queue:", EPOCH_DROPS) > 0);
+        System.out.println("deposed: " + client.lastLine("state: "));
+
+        // 2. The stub's member leads again, and the stub publishes the rest.
+        pauses = 0;
+        while (cluster.awaitLeader() != hostMember && pauses++ < MAX_ELECTIONS) {
+            pauseLeaderUntilDeposed();
+        }
+        check("the stub's member leads again", cluster.awaitLeader() == hostMember);
+        check("every marker was offered", poll(() -> number(client, "state: ", PUBLISHED) == MARKERS));
+        check("every new one was sequenced",
+              poll(() -> number(client, "state: ", OWN) >= ownBefore + MARKERS - publishedBefore));
+        sleep(STATE_SETTLE_MS);
+        System.out.println("at the end: " + client.lastLine("state: "));
+        final long stale = number(client, "state: ", OWN) - ownBefore - (MARKERS - publishedBefore);
+        check("no marker published before the takeover was sequenced after it: " + stale, stale == 0);
+        check("the host did not fence", host.lines("FENCED").isEmpty());
+        assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    /** Longer than two of the probe's state lines are apart. */
+    private static final long STATE_SETTLE_MS = 4500;
+
+    /** Stops the leader for longer than the heartbeat timeout, so the others elect, then waits for one leader. */
+    private void pauseLeaderUntilDeposed() {
+        final ClusterProcesses.Child member = cluster.memberLog(cluster.awaitLeader());
+        try {
+            member.pause();
+            sleep(4500);
+        } finally {
+            member.resume();
+        }
+        cluster.awaitLeader();
     }
 
     /** The owning Aeron client of each allocated counter of {@code typeId} whose label starts with {@code prefix}. */
