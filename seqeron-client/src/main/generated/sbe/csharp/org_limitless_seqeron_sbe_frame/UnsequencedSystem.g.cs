@@ -10,7 +10,7 @@ using Org.SbeTool.Sbe.Dll;
 namespace Org.Limitless.Seqeron.Sbe.Frame
 {
     /// <summary>
-    /// A system frame on cluster ingress. Only the thirteen submitted events are legal here
+    /// A system frame on cluster ingress. Only the fourteen submitted events are legal here
     /// </summary>
     public sealed partial class UnsequencedSystem
     {
