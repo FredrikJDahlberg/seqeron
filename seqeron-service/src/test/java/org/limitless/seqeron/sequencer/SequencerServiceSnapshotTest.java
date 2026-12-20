@@ -39,7 +39,7 @@ class SequencerServiceSnapshotTest {
         return new StackTraceElement(className, method, null, -1);
     }
 
-    /** Aeron 1.53.2's snapshot attempt, raising from {@code raisedIn} on its way to the service. */
+    /** Aeron 1.54.4's snapshot attempt, raising from {@code raisedIn} on its way to the service. */
     private static StackTraceElement[] attempt(final StackTraceElement raisedIn) {
         return new StackTraceElement[] { raisedIn,
                                          frame(AGENT, "onTakeSnapshot"),

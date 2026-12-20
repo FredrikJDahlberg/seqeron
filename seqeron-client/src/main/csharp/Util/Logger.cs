@@ -94,6 +94,9 @@ public static class Logger
         /// log's.</summary>
         AppliedLogTruncated,
 
+        /// <summary>This node's clock stepped back further than the cluster heartbeat may be held.</summary>
+        ClockSteppedBack,
+
         /// <summary>A replay control reply was dropped, its subscriber having gone away.</summary>
         ControlReplyDropped,
 

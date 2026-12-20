@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -326,6 +327,15 @@ public:
     static SBE_CONSTEXPR std::size_t varDataEncodingLength() SBE_NOEXCEPT
     {
         return -1;
+    }
+
+public:
+    VarDataEncoding &sbeSetAllFields(
+        const std::uint16_t length
+    )
+    {
+        this->length(length);
+        return *this;
     }
 
 template<typename CharT, typename Traits>

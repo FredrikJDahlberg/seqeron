@@ -64,28 +64,35 @@ class ClusterClockStepTest {
         cluster.close();
     }
 
-    /** Under the 10 s driver timeout, the leader holds the heartbeat back for the step and leads on. */
+    /** Up to the 10 s limit, the leader holds the heartbeat back for the step and leads on. */
     @Test
     @InterruptAfter(120)
-    void aLeaderClockSteppedBackUnderTheDriverTimeoutHoldsTheHeartbeatAndLeadsOn() {
+    void aLeaderClockSteppedBackUnderTheLimitHoldsTheHeartbeatAndLeadsOn() {
         final int leader = cluster.awaitLeader();
         final Outcome outcome = stream(leader, 5_000 / 2, false, () -> cluster.stepClock(leader, -5_000));
-        assertFalse(outcome.terminated(), "the stepped leader terminated");
-        assertEquals(0, outcome.newTerms(), "a step under the driver timeout started a new term");
+        assertFalse(cluster.fatal(leader), "the stepped leader raised a fatal");
+        assertEquals(0, outcome.newTerms(), "a step under the limit started a new term");
         assertQueuesNeverSilentForTheFence(outcome);
     }
 
     /**
-     * Past the queue-stall fence's default, so a heartbeat held for the whole step would fence. On Aeron 1.53.2 the
-     * stepped member terminates at the driver timeout instead: its consensus module invokes its Aeron client only on a
-     * slow tick paced by the stepped clock, and the client's monotonic service-interval check gives up after 10 s.
+     * Past the queue-stall fence's default, so a heartbeat held for the whole step would fence every instance that
+     * acts. The stepped leader raises a fatal instead and is stopped, as {@code SequencerServer.main} stops it, and
+     * another member leads.
      */
     @Test
     @InterruptAfter(240)
-    void aLeaderClockSteppedBackPastTheQueueStallFenceLosesNoFrame() {
+    void aLeaderClockSteppedBackPastTheQueueStallFenceTakesTheLeaderDown() {
         final int leader = cluster.awaitLeader();
         final long stepMs = Tuning.DEFAULT.queueStallTimeoutMs() + 10_000;
-        assertQueuesNeverSilentForTheFence(stream(leader, stepMs / 2, false, () -> cluster.stepClock(leader, -stepMs)));
+        // How many frames the leader stamps before it stops is a race, so none is required to go back.
+        final Outcome outcome = stream(leader, 0, true, () -> {
+            cluster.stepClock(leader, -stepMs);
+            Tests.await(() -> cluster.fatal(leader));
+            cluster.stop(leader);
+        });
+        assertNotEquals(leader, outcome.lastLeader(), "no member took over from member " + leader);
+        assertQueuesNeverSilentForTheFence(outcome);
     }
 
     /**
@@ -119,14 +126,14 @@ class ClusterClockStepTest {
         }
         // The new leader's first frame is stamped an election after the old one's last: time goes back the lag less it.
         final Outcome outcome = stream(leader, lagMs - ELECTION_ALLOWANCE_MS, true, () -> cluster.stop(leader));
+        assertFalse(cluster.fatal(leader), "the stopped leader raised a fatal");
         assertNotEquals(leader, outcome.lastLeader(), "no lagging member took over from member " + leader);
         // The new leader's first heartbeat is due on its own clock, so the lag does not hold it back.
         assertQueuesNeverSilentForTheFence(outcome);
     }
 
     /** What a stream through a fault showed, its queues' watches closed. */
-    private record Outcome(boolean terminated, int newTerms, int lastLeader, int faulted,
-                           List<QueueClockWatch> watches) { }
+    private record Outcome(int newTerms, int lastLeader, List<QueueClockWatch> watches) { }
 
     /**
      * Streams through a producer on a member other than {@code faulted}, runs {@code fault} once the stream is going,
@@ -161,11 +168,10 @@ class ClusterClockStepTest {
                 }
                 Tests.yield();
             }
+            watches.forEach(QueueClockWatch::endStream);
             faulting.join();
 
-            final boolean terminated = cluster.terminated();
-            System.out.printf("fault on member %d; member %d leads after; a member terminated: %b%n", faulted,
-                              producer.lastLeader(), terminated);
+            System.out.printf("fault on member %d; member %d leads after%n", faulted, producer.lastLeader());
             long largestBackwardNs = 0;
             int newTerms = 0;
             for (final QueueClockWatch watch : watches) {
@@ -181,13 +187,15 @@ class ClusterClockStepTest {
             producer.assertExactlyOnceInOrder();
             producer.assertOtherQueueShowsEveryEvenFrame();
             CloseHelper.closeAll(watches);
-            if (terminated || !cluster.isRunning(faulted)) {
-                cluster.stop(faulted);
+            assertFalse(cluster.terminated(), "a member's consensus module terminated");
+            if (!cluster.isRunning(faulted)) {
                 cluster.start(faulted); // its recording rebuilds over the full-log replay
             }
             QueueRecordings.assertOneLog(cluster.archives(), producer.lastClusterSeqNo());
-            assertFalse(cluster.fatal(), "a member raised a fatal");
-            return new Outcome(terminated, newTerms, producer.lastLeader(), faulted, List.copyOf(watches));
+            for (int m = 0; m < InProcessCluster.MEMBERS; m++) {
+                assertTrue(m == faulted || !cluster.fatal(m), "member " + m + " raised a fatal");
+            }
+            return new Outcome(newTerms, producer.lastLeader(), List.copyOf(watches));
         } finally {
             CloseHelper.closeAll(watches);
         }
@@ -196,9 +204,7 @@ class ClusterClockStepTest {
     /** No queue that stayed up went silent for the fence's default, so no instance reading it would have fenced. */
     private static void assertQueuesNeverSilentForTheFence(final Outcome outcome) {
         for (final QueueClockWatch watch : outcome.watches()) {
-            if (!outcome.terminated() || watch.memberId != outcome.faulted()) {
-                assertTrue(watch.longestHeartbeatGapNs < FENCE_NS, watch + ": an instance reading it would fence");
-            }
+            assertTrue(watch.longestHeartbeatGapNs < FENCE_NS, watch + ": an instance reading it would fence");
         }
     }
 
@@ -254,6 +260,13 @@ class ClusterClockStepTest {
                     longestHeartbeatGapNs = Math.max(longestHeartbeatGapNs, nowNs - lastHeartbeatNs);
                 }
                 lastHeartbeatNs = nowNs;
+            }
+        }
+
+        /** The silence the stream ended in counts too: after a long step the next heartbeat can be due later still. */
+        void endStream() {
+            if (lastHeartbeatNs != 0) {
+                longestHeartbeatGapNs = Math.max(longestHeartbeatGapNs, System.nanoTime() - lastHeartbeatNs);
             }
         }
 

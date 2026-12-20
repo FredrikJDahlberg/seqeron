@@ -8,7 +8,7 @@
 replays a run's draws. Both then check every queue frame for frame (`QueueRecordings`): a member's twice, as its
 Raft log derives it and as its Replayer replays it, and a host's recording off its archive, which a client's
 `ReplayerRecovery` would paper over. `CommittedEntryLossTest` scripts the fault sequence under which
-Aeron Cluster 1.53.2 loses a committed entry. Its check that the entry survives fails on that Aeron, so only
+Aeron Cluster 1.54.4 loses a committed entry. Its check that the entry survives fails on that Aeron, so only
 `-PknownAeronFaults` runs it, against an upgrade; its check that the member that truncated it takes itself down and
 rejoins on restart runs by default. `ReplaySlotsTest` holds the Replayer's two counter readings to a real driver, which
 `ReplayerServiceTest` takes from a fake: a replay keeps its slot until its subscriber lets it go or stops reading it for
@@ -22,7 +22,7 @@ timeout, under a flood that evicts it from the queue, and with its `Replaying` u
 timeout, and holds it to converging in order without being caught up short of the queue's tip, and a mid-walk
 pause to starting no other replay. `ClusterClockStepTest` steps the leader's consensus clock back under a stream, through
 `InProcessCluster.stepClock` and `SequencerServer.launch`'s clock overload: 5 s holds the heartbeat 5 s and costs no
-term, and 30 s terminates the stepped member at the driver timeout on Aeron 1.53.2. It also fails over onto followers
+term, and 30 s takes the stepped member down (`SteppedBackGuard`). It also fails over onto followers
 started with clocks behind the leader's, which costs only the election, since the new leader's heartbeat is due on its
 own clock. `ReplayerFaultsTest` makes a member's Replayer fail or stall on cue, through `FaultableReplayer`
 (a decorator over `AeronReplayer`, installed by `SequencerServer.launch`'s `replayerWrapper` overload): a control

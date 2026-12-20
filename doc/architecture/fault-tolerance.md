@@ -142,7 +142,7 @@ again at once still has a broken driver.
 
 ### 1.4 A node whose applied log is truncated takes itself down
 
-Aeron Cluster 1.53.2 can lose an entry it has committed. A follower that restarts while the leader waits on a member
+Aeron Cluster 1.54.4 can lose an entry it has committed. A follower that restarts while the leader waits on a member
 that cannot copy the log truncates the entries it acknowledged, and if the leader is cut before they are copied back,
 the other two elect without them (`CommittedEntryLossTest` scripts it). Rejoining, the old leader truncates what it
 committed and applied. Then it either never completes an election again, or, when the others' log has reached the same
@@ -159,7 +159,7 @@ clusterSeqNos the log now gives to others, and a client that consumed them acted
 ### 1.5 A node whose snapshot skips its service takes itself down
 
 A cluster snapshot is also a round: `onTakeSnapshot` publishes its `SnapshotStarted` and advances `clusterSeqNo`.
-Aeron Cluster 1.53.2 calls it only after the member's archive has started the snapshot's recording, and acks a
+Aeron Cluster 1.54.4 calls it only after the member's archive has started the snapshot's recording, and acks a
 failure before that, such as an archive connect timeout, as it acks a refusal: the member skips the snapshot and
 sequences on. Every peer that took it applied the round, so from there on this member's queues would carry each frame
 one `clusterSeqNo` and `groupSeqNo` below theirs, and below its own Replayer's derivation, which applies every round
@@ -185,7 +185,22 @@ A fault in the `Sequencer` is deterministic, so every member stops at the same l
 with them. That is the intent: carrying on would leave the entry out of every queue without a trace. The entry is
 never skipped; [`ops.md`](../operations/ops.md), "A node that terminates itself", has the recovery.
 
-### 1.7 Shutdown and restart
+### 1.7 A node whose clock steps back takes itself down
+
+The consensus module paces its timers by the host's wall clock, so a leader whose clock steps back by N sends no
+`ClusterHeartbeat` for N. Past the queue-stall timeout, 20 s by default, that fences every instance that acts (§2.1),
+though nothing else is wrong. The followers need not elect either: the leader's commits still reach them while messages
+flow, and only an idle leader goes silent to them too.
+
+`SteppedBackGuard` reads the clock for the consensus module. Once a reading is more than 10 s behind the latest one,
+it exits the node with 70, and the others elect. 10 s is half the queue-stall timeout, which leaves the other half for
+the election, so lower that timeout only with this in mind. Steps that add up past 10 s count together. A step of up
+to 10 s holds the heartbeat back, and costs an idle cluster an election.
+Any member exits on it, leading or not: a follower's election timeouts run on the same clock. Members whose clocks all
+step back together all exit, and the cluster is down until they restart. A restarted member measures from the time it
+starts with, and a clock that is behind its peers' is no fault (`ClusterClockStepTest`).
+
+### 1.8 Shutdown and restart
 
 `clusterctl shutdown` runs on the leader. It publishes a `ClusterStopped` marker, waits (best effort) for it
 on the queue, then calls `ClusterTool.abort`. `SequencerServer` connects

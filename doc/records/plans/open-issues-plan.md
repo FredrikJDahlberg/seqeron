@@ -263,12 +263,12 @@ From `disk-load-plan.md`; each needs a measurement before a design *(not recheck
 | throughput drops under the kernel's default writeback | keep the documented `sysctl` settings; a member warns at start |
 | no production hardware figures; local NVMe untested | the deferred metal runs |
 
-## 6. Upstream: Aeron 1.53.2
+## 6. Upstream: Aeron 1.54.4
 
 | fault | state | action |
 |---|---|---|
 | a committed entry can be lost when a follower restarts and the leader is then cut off | the member that applied it exits with 70; the loss remains | report or follow upstream; run `-PknownAeronFaults` on each upgrade |
-| a backward clock step over 10 s terminates a member | documented: slew, never step | recheck on each upgrade |
+| a leader whose clock steps back leads on and holds the cluster heartbeat; up to 1.53.2 it terminated past 10 s | the member exits with 70 past 10 s (`SteppedBackGuard`); documented: slew, never step | recheck on each upgrade |
 
 ## 7. Undecided and housekeeping
 

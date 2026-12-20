@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -419,6 +420,18 @@ public:
     {
         std::int32_t val = SBE_LITTLE_ENDIAN_ENCODE_32(value);
         std::memcpy(m_buffer + m_offset + 44, &val, sizeof(std::int32_t));
+        return *this;
+    }
+
+public:
+    template <typename HeaderHandler>
+    GatewayActive &sbeSetAllFields(
+        HeaderHandler && header,
+        const std::int32_t gatewayId
+    )
+    {
+        std::forward<HeaderHandler>(header)(this->header());
+        this->gatewayId(gatewayId);
         return *this;
     }
 

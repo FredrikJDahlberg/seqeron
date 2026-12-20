@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -941,6 +942,33 @@ public:
         return *this;
     }
 
+public:
+    Attach &sbeSetAllFields(
+        const std::int64_t clientId,
+        const std::int64_t requestId,
+        const Kind::Value kind,
+        const std::uint16_t protocolVersion,
+        const std::int32_t commandSessionId,
+        const std::int32_t heartbeatCounterId,
+        const std::int64_t heartbeatRegistrationId,
+        const std::int32_t appliedCounterId,
+        const std::int64_t appliedRegistrationId,
+        const std::int32_t formatVersion
+    )
+    {
+        this->clientId(clientId);
+        this->requestId(requestId);
+        this->kind(kind);
+        this->protocolVersion(protocolVersion);
+        this->commandSessionId(commandSessionId);
+        this->heartbeatCounterId(heartbeatCounterId);
+        this->heartbeatRegistrationId(heartbeatRegistrationId);
+        this->appliedCounterId(appliedCounterId);
+        this->appliedRegistrationId(appliedRegistrationId);
+        this->formatVersion(formatVersion);
+        return *this;
+    }
+
     class SupportedFormats
     {
     private:
@@ -1155,6 +1183,15 @@ public:
             return *this;
         }
 
+    public:
+        SupportedFormats &sbeSetAllFields(
+            const std::int32_t formatVersion
+        )
+        {
+            this->formatVersion(formatVersion);
+            return *this;
+        }
+
         template<typename CharT, typename Traits>
         friend std::basic_ostream<CharT, Traits> & operator << (
             std::basic_ostream<CharT, Traits> &builder, SupportedFormats &writer)
@@ -1347,7 +1384,7 @@ public:
                 case '\t': oss << "\\t"; break;
 
                 default:
-                    if ('\x00' <= c && c <= '\x1f')
+                    if (static_cast<unsigned char>(c) <= 0x1f)
                     {
                         oss << "\\u" << std::hex << std::setw(4)
                             << std::setfill('0') << (int)(c);
@@ -1522,7 +1559,7 @@ public:
                 case '\t': oss << "\\t"; break;
 
                 default:
-                    if ('\x00' <= c && c <= '\x1f')
+                    if (static_cast<unsigned char>(c) <= 0x1f)
                     {
                         oss << "\\u" << std::hex << std::setw(4)
                             << std::setfill('0') << (int)(c);
