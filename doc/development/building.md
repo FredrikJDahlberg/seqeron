@@ -7,7 +7,7 @@ becomes a release.
 ## Requirements
 
 Requires **JDK 21** for the Java half, a **C++23** compiler for the C++ one and the **.NET 10 SDK** for the
-C# one, and fetches Aeron 1.53.2 and GoogleTest from source — Aeron only when `find_package` finds no
+C# one, and fetches Aeron 1.54.4 and GoogleTest from source — Aeron only when `find_package` finds no
 installed one at that version or newer (built with `-DAERON_INSTALL_TARGETS=ON`, on `CMAKE_PREFIX_PATH`).
 
 The C++ and C# halves need no JDK of seqeron's own making: their codecs are generated and committed under
@@ -128,7 +128,7 @@ its one group before a test starts, since the cluster sequences nothing before i
 host's archive: the recordings, the frames named and numbered, the stream filter and `--oneline`. `--queue` derives
 a group's queue from a member's log, which must match the host's recording frame for frame.
 
-`CommittedEntryLossTest` scripts a fault sequence under which Aeron Cluster 1.53.2 loses a committed entry: a
+`CommittedEntryLossTest` scripts a fault sequence under which Aeron Cluster 1.54.4 loses a committed entry: a
 follower restarts while the leader waits on a member that cannot copy the log, truncates the entries it
 acknowledged, and the leader is cut before they are copied back. Each step waits on the members' election state
 and commit position rather than on time, so it reproduces every run, and the stranded member stops advancing. It

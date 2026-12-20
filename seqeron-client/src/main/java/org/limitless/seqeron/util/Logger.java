@@ -79,6 +79,8 @@ public final class Logger {
         QueueRecordingFailure,
         /** The consensus module truncated this node's log below what it applied; its state is not the log's. */
         AppliedLogTruncated,
+        /** This node's clock stepped back further than the cluster heartbeat may be held. */
+        ClockSteppedBack,
         /** A replay control reply was dropped, its subscriber having gone away. */
         ControlReplyDropped,
         /** A gateway session closed with no standby to promote, leaving that gateway with none active. */

@@ -259,8 +259,8 @@ public final class SequencerServer {
      * @param terminationHook run when the consensus module or the service container terminates the node, but not
      *                        during {@link #stop()}
      * @param fatalHandler    run when the node cannot go on: its queue recording stopped, its Replayer failed, its
-     *                        log was truncated below what it applied, a cluster snapshot skipped its service, or a
-     *                        service callback threw
+     *                        log was truncated below what it applied, a cluster snapshot skipped its service, its
+     *                        clock stepped back too far, or a service callback threw
      * @return the running node, which {@link #stop()} stops
      */
     public static SequencerServer launch(final Config config, final Runnable terminationHook,
@@ -333,6 +333,14 @@ public final class SequencerServer {
             }
         };
 
+        final ClusterClock guardedClock = new SteppedBackGuard(clusterClock, behindNs -> {
+            Logger.fault(Logger.CoreComponent.SequencerServer, Logger.CoreEventCode.ClockSteppedBack, memberId,
+                         "FATAL: this node's clock stepped back %d ms — terminating this node, since as leader it "
+                             + "would hold the cluster heartbeat for that long; its peers keep quorum",
+                         TimeUnit.NANOSECONDS.toMillis(behindNs));
+            fatalHandler.run();
+        });
+
         final File archiveDir = new File(config.baseDir() + "/archive-" + memberId);
         final File clusterDir = new File(config.baseDir() + "/cluster-" + memberId);
 
@@ -378,7 +386,7 @@ public final class SequencerServer {
                 .aeronDirectoryName(aeronDir)
                 .clusterMemberId(memberId)
                 .clusterMembers(clusterMembers)
-                .clusterClock(clusterClock)
+                .clusterClock(guardedClock)
                 .appVersion(LogVersion.APP_VERSION)
                 .appVersionValidator(LogVersion.VALIDATOR)
                 .clusterDir(clusterDir)
@@ -527,7 +535,7 @@ public final class SequencerServer {
 
     /**
      * Whether {@code t} is the consensus module truncating its log below the position it has applied, which Aeron
-     * Cluster 1.53.2 does to entries it committed. The services then hold state the log
+     * Cluster 1.54.4 does to entries it committed. The services then hold state the log
      * no longer has, and only a restart rebuilds it.
      */
     static boolean truncatesAppliedLog(final Throwable t) {

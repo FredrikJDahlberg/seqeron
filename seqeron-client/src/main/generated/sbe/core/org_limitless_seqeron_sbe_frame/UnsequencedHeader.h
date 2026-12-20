@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -528,6 +529,23 @@ public:
     {
         std::uint16_t val = SBE_LITTLE_ENDIAN_ENCODE_16(value);
         std::memcpy(m_buffer + m_offset + 18, &val, sizeof(std::uint16_t));
+        return *this;
+    }
+
+public:
+    UnsequencedHeader &sbeSetAllFields(
+        const std::int32_t sourceId,
+        const std::int32_t connectionId,
+        const std::int64_t sessionId,
+        const std::uint16_t payloadId,
+        const std::uint16_t groupMask
+    )
+    {
+        this->sourceId(sourceId);
+        this->connectionId(connectionId);
+        this->sessionId(sessionId);
+        this->payloadId(payloadId);
+        this->groupMask(groupMask);
         return *this;
     }
 

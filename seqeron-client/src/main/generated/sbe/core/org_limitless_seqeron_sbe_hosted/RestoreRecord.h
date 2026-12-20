@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -445,6 +446,17 @@ public:
         return *this;
     }
 
+public:
+    RestoreRecord &sbeSetAllFields(
+        const std::int32_t recordIndex,
+        const std::int32_t formatVersion
+    )
+    {
+        this->recordIndex(recordIndex);
+        this->formatVersion(formatVersion);
+        return *this;
+    }
+
     SBE_NODISCARD static const char *dataMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
     {
         switch (metaAttribute)
@@ -569,7 +581,7 @@ public:
                 case '\t': oss << "\\t"; break;
 
                 default:
-                    if ('\x00' <= c && c <= '\x1f')
+                    if (static_cast<unsigned char>(c) <= 0x1f)
                     {
                         oss << "\\u" << std::hex << std::setw(4)
                             << std::setfill('0') << (int)(c);

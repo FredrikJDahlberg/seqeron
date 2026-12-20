@@ -11,7 +11,7 @@ import org.agrona.concurrent.AgentTerminationException;
 import org.junit.jupiter.api.Test;
 
 class SequencerServerTest {
-    /** Aeron 1.53.2's truncation event, its positions filled in. */
+    /** Aeron 1.54.4's truncation event, its positions filled in. */
     private static ClusterEvent truncation(final long logPosition, final long newPosition) {
         return new ClusterEvent("Truncating Cluster Log - memberId=2 state=CANVASS this.logLeadershipTermId=4 "
                                 + "this.leadershipTermId=4 this.candidateTermId=5 this.commitPosition=" + logPosition +
