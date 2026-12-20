@@ -16,7 +16,11 @@ namespace org::limitless::seqeron::hosted {
  * façade itself running in a host process that this talks to over schema 218. Its listener is the direct
  * Application's, and a Payload reaches it as it would there.
  *
- * What differs: a Published command can be lost at a gate edge (H-3, H-4), the queries mirror the host's last Gate
+ * As for a direct Application, what is Published and not yet sequenced when the gate closes may be lost, and is never
+ * resent (A-10): derive every payload from the log, unsolicited ones included, and when the gate next opens submit what
+ * the log still lacks. OutstandingWork does that for a payload some sequenced one calls for.
+ *
+ * What differs: the host drops what it had not placed at a gate edge (H-3, H-4), the queries mirror the host's last Gate
  * (H-16), and a snapshot cut is answered from the listener the Config names. The Gateway's is hosted::Gateway.
  *
  * Single-threaded: every method belongs to the caller's one duty-cycle thread.
@@ -48,7 +52,6 @@ class Application : public detail::ClientLink<Application<Listener>, Listener>
       m_config{ config }
     {
         static_assert(app::ApplicationListener<Listener>);
-        this->retainPublishes();
     }
 
     /** What the last Gate said (H-16); lags the host by a hop. */
@@ -64,7 +67,8 @@ class Application : public detail::ClientLink<Application<Listener>, Listener>
 
     /**
      * Offers one payload of this application's own to its own group (H-4). The result is an offer's, not the
-     * cluster's: Published means the host may place it. A gate edge in flight drops it, and the stub resends it when the gate reopens (H-17).
+     * cluster's: Published means the host may place it. One in flight when the gate closes may be lost, and is not
+     * resent: submit it again at the next opening if it has not been sequenced by then.
      *
      * @return Published; Declined while the gate is shut, the window is full or stream 304 is back-pressured, to
      *         retry; Refused, permanently, for the local checks of a direct Application

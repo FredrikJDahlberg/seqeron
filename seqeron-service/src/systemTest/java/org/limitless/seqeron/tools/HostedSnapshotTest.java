@@ -226,9 +226,8 @@ class HostedSnapshotTest {
      * hosted member wins (no member is killed or restarted); then its own member is paused to depose it. At each
      * change the gate epoch must rise, a command under the previous epoch must be dropped by the host and never
      * sequenced, and everything the client offered must be sequenced exactly once or counted as dropped. The frames a
-     * deposed leader's façade holds unconfirmed when the next leader's replica binds the application (S-10, A-10) are
-     * counted too: it discards them, since the new leader's replica answers for the application from there, and a
-     * marker, unlike a reply, is not redispatched.
+     * deposed leader's façade holds unconfirmed are counted too: it drops what the election lost, and the rest when the
+     * next leader's replica binds the application (S-10, A-10), and this client derives no marker from the log.
      */
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
@@ -539,7 +538,7 @@ class HostedSnapshotTest {
 
     private static final Pattern DISCARDED = Pattern.compile("(\\d+) unconfirmed frames are not resent");
 
-    /** The frames the host's façade discarded because another session took its application (S-10), all together. */
+    /** The frames the host's façade discarded, lost at an election or to another session's binding (A-10), in all. */
     private static long discardedUnconfirmed(final ClusterProcesses.Child child) {
         long total = 0;
         for (final String line : child.lines("unconfirmed frames are not resent")) {

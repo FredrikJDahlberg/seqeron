@@ -11,7 +11,7 @@ namespace Org.Limitless.Seqeron.Sequencer.Client;
 
 /// <summary>
 /// A producer's ingress frames that its own queue has not yet shown, which of them a leader change or a closed session
-/// lost, and their resend ahead of anything new.
+/// lost, and what becomes of those: their resend ahead of anything new, or their drop.
 /// <para><b>Why a count is enough.</b> A leader drops ingress stamped with any term but its own, and every election
 /// discards the ingress the old leader had not read. So a frame stamped term T is either on the queue before the first
 /// <c>LeadershipChanged</c> with a term above T, or lost, and the lost ones are the newest frames stamped T. Once
@@ -30,15 +30,20 @@ namespace Org.Limitless.Seqeron.Sequencer.Client;
 /// <c>SetIngressHold</c>, so that it holds from the <c>NewLeader</c> and nothing new lands ahead of the resend. It
 /// holds the same way while the oldest frame is lost with its session, or unsettled. <see cref="ResendMissing"/> does
 /// the resend, never onto a session the queue has shown closed. Given to an <see cref="IngressPublisher"/>, this is
-/// tracked and gated on without the producer handling a frame.</para> <para><b>Own frames are matched by session, not
+/// tracked and gated on without the producer handling a frame.</para>
+/// <para><b>Or dropped.</b> A producer that derives what it sends from the log, as a replica of an <c>Application</c>
+/// does, calls <see cref="DropMissing"/> instead: whoever leads next works out from the log what is still to be sent, so
+/// a resend could only duplicate it. Only a missing frame is dropped. One sent in the new term may still arrive, and is
+/// waited for.</para>
+/// <para><b>Own frames are matched by session, not
 /// <c>sourceId</c></b>: a gateway pair shares its <c>sourceId</c>, and cluster session ids are never reused. Each frame
 /// records the session it went out on, so a replacement session still matches its earlier frames. An own frame must
 /// equal the oldest pending copy; anything else latches <see cref="IsFaulted"/>, because the order the count relies on
 /// no longer holds — most often the sequencer rejected a frame (S-7), so check §9.2 before sending. Tracking into a
 /// full ring latches it too: an untracked send breaks the count.</para> <para>Limits: it lasts only as long as the
 /// process, so a promoted standby starts with nothing pending; it needs the producer to follow its own queue, and to
-/// call <see cref="ResendMissing"/> every duty cycle, which is how it learns the sender's session; loss with neither a
-/// leader change nor a session close (an ingress image that drops and rejoins within the session timeout) has no
+/// call <see cref="ResendMissing"/> or <see cref="DropMissing"/> every duty cycle, which is how it learns the sender's
+/// session; loss with neither a leader change nor a session close (an ingress image that drops and rejoins within the session timeout) has no
 /// boundary and is not detected here: <see cref="Settled"/> lets the producer time it, and close its session to make
 /// one, as the façades do. <c>PendingSends.java</c> is its twin; keep the two in step.</para>
 /// </summary>
@@ -143,19 +148,16 @@ public sealed class PendingSends : IIngressTracker
     /// <returns>how many were resent</returns>
     public int ResendMissing(IIngressSender sender)
     {
-        _liveSessionId = sender.ClusterSessionId;
-        if (sender.LeadershipTermId < _closedTermId || _liveSessionId == _closedSessionId)
+        if (!FollowsBoundary(sender))
         {
-            return 0; // the sender has no NewLeader, or no replacement session, yet: the leader would drop them again
+            return 0; // the leader would drop them again
         }
         int resent = 0;
         while (_size > 0 && IsMissing(_head))
         {
             if (IsApplicationStarted(_head))
             {
-                _head = Slot(1);
-                _size--;
-                _settled++;
+                DropHead();
                 continue;
             }
             _resendView.Wrap(_frames, _head * SlotLength, _lengths[_head]);
@@ -167,6 +169,26 @@ public sealed class PendingSends : IIngressTracker
             resent++;
         }
         return resent;
+    }
+
+    /// <summary>Forgets the missing frames, for a producer whose state says what is still to be sent. Call it every duty
+    /// cycle in place of <see cref="ResendMissing"/>; like it, it waits until the sender has the new term or session, so
+    /// ingress holds until then.</summary>
+    /// <param name="sender">the session the frames went out on, or the one that replaced it</param>
+    /// <returns>how many were dropped, an <c>ApplicationStarted</c> not counted</returns>
+    public int DropMissing(IIngressSender sender)
+    {
+        if (!FollowsBoundary(sender))
+        {
+            return 0;
+        }
+        int dropped = 0;
+        while (_size > 0 && IsMissing(_head))
+        {
+            dropped += IsApplicationStarted(_head) ? 0 : 1;
+            DropHead();
+        }
+        return dropped;
     }
 
     /// <summary>Every frame off the queue, in order. Only this producer's own frames and sessions change
@@ -231,13 +253,27 @@ public sealed class PendingSends : IIngressTracker
     public int Count => _size;
 
     /// <summary>
-    /// How many frames have been seen on the queue or resent, ever: it moves whenever the pending frames make progress,
-    /// and stands still while the oldest waits.
+    /// How many frames have been seen on the queue, resent or dropped, ever: it moves whenever the pending frames make
+    /// progress, and stands still while the oldest waits.
     /// </summary>
     public long Settled => _settled;
 
     /// <summary>Latched: the count can no longer be trusted, so fence the producer.</summary>
     public bool IsFaulted => _faulted;
+
+    // Whether the sender has the NewLeader, or the replacement session, that what is missing waits for.
+    private bool FollowsBoundary(IIngressSender sender)
+    {
+        _liveSessionId = sender.ClusterSessionId;
+        return sender.LeadershipTermId >= _closedTermId && _liveSessionId != _closedSessionId;
+    }
+
+    private void DropHead()
+    {
+        _head = Slot(1);
+        _size--;
+        _settled++;
+    }
 
     private int Slot(int index)
     {

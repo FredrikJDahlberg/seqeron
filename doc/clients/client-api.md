@@ -34,8 +34,8 @@ none. Its one read of history of its own is [`ReplayScan`](#replayscan). The dir
 | --- | --- | --- |
 | [`Consumer`](#consumer), on [`ReplayerStreamReceiver`](#replayerstreamreceiver) | Every message on its group's queue exactly once, in `clusterSeqNo` order: archive replay from the local recording, then the live queue, with gap detection and resumption internal. Optional snapshot restore first, on the receiver alone: a `Consumer` fences on a queue under a `<snapshots>` policy. | Filtering within a group: every consumer receives every message addressed to its group, and every system message. |
 | [`Gateway`](#gateway) | One instance of an active/hot-standby pair; the cluster designates the active instance. A connection id space never reused across handovers, and every connection's open and close on the log, so a successor knows its predecessor's connection state. Nothing an instance sends after a sibling is designated reaches the log (spec **S-6**). Confirmed ingress; fencing. | Edge connection continuity across a handover: the successor reopens the edge and counterparties reconnect. |
-| [`Application`](#application) | One replica per cluster member, all holding identical state; only the leader's replica publishes. Work outstanding at a failover is redispatched by the next leader's replica (`OutstandingWork`), and a reply reaches the log once across failovers and replica restarts (spec **S-10**). Confirmed ingress; fencing. | A replica whose `sourceId` no `<applications>` row lists: its gate never opens. |
-| Confirmed ingress (both façades) | Every placed message is sequenced exactly once, in order, across any number of leader failovers and replaced cluster sessions. Own messages that stand still for 10 s while the queue is followed live close the session, whose close settles them: an `Application` replaces it, a `Gateway` fences. | Producer process failure: a restarted producer, or a promoted standby, starts with nothing pending. A gateway instance a sibling superseded: what was pending is dropped. |
+| [`Application`](#application) | One replica per cluster member, all holding identical state; only the leader's replica publishes. Work outstanding at a failover is redispatched by the next leader's replica (`OutstandingWork`), and a reply, or any payload derived from the log, reaches it once across failovers and replica restarts (spec **S-10**, **A-10**). Fencing. | A payload the application does not derive from the log: one in flight at an election is lost, though `publish` returned `Published`. A replica whose `sourceId` no `<applications>` row lists: its gate never opens. |
+| Confirmed ingress (both façades) | On a `Gateway`, every placed message is sequenced exactly once, in order, across any number of leader failovers and replaced cluster sessions. On an `Application`, none is sequenced twice, and what an election or a closed session loses is dropped for the application to submit again from its state ([`Application`](#application)). Own messages that stand still for 10 s while the queue is followed live close the session, whose close settles them: an `Application` replaces it, a `Gateway` fences. | Producer process failure: a restarted producer, or a promoted standby, starts with nothing pending. A gateway instance a sibling superseded: what was pending is dropped. |
 | [Snapshots](#snapshots) (both façades) | Restart from the newest log-confirmed snapshot, then only the messages after its cut. Fencing of any instance whose state diverges from its source's. | Member restart: a member always replays its full log. |
 
 A **fence** is `onFenced(ClusterError, detail)`, raised once, after which the instance takes no further
@@ -338,6 +338,16 @@ shut while a lost cluster session is replaced, for the same reason, and it close
 reports `false` before `onFenced`, and `isLeading()` and `canPublish()` are false from then on. Retain a request's `ReplyAddress`, not its
 `Payload`.
 
+**Derive what you publish.** `Published` says the payload is on its way to the log, not that it will get there: one in
+flight when the gate closes may be lost with the election, and no façade resends it, even when the same replica leads
+again (spec **A-10**). At each opening, submit what the state calls for and the log does not hold. `OutstandingWork`
+does this for replies, and for an unsolicited publish that a sequenced message calls for: track it under that message's
+`clusterSeqNo` and discharge it when the publish comes back in `onSequenced`. For a series, such as numbered
+notices, keep the last one sequenced as state and go on from it. Everything the application's earlier sessions had
+sequenced is in the state by the time the gate opens, so nothing goes out twice. A timer or a threshold decides alike on
+every replica only if it runs on `onClusterHeartbeat` and sequenced payloads. Input that only this process has, from a
+socket or a file, belongs on a `Gateway`, which resends.
+
 **Off-cluster.** On a gateway host, `offCluster(true)` makes the replica the sole instance. Its gate opens
 once caught up regardless of leader, and closes for one cycle on every leadership change; ingress is UDP
 only. Between two such instances the last `ApplicationStarted` wins (spec **S-10**): the other's frames are
@@ -571,7 +581,7 @@ Visible for cross-package or test access only; no compatibility guarantee.
   package-private. A public signature naming a `detail` type is a test seam.
   - `app/detail`: `GroupResolution`, and `LeaderGate`, the model `OutstandingWork`'s property test runs against.
     `makePayload` builds a `Payload` for unit-testing a listener.
-  - `hosted/detail`: `ClientLink`, the stubs' shared link to their host, and `RetainedCommands`.
+  - `hosted/detail`: `ClientLink`, the stubs' shared link to their host.
 - **Java package-private and C# `internal` types** — the same components. `FacadeSurfaceTest` fails the
   build if a public signature names one (C#: any public type outside `App` beyond `Publish`, `Aeron` and the
   two buffer interfaces). The C# test assembly reaches them via `InternalsVisibleTo`.
@@ -590,7 +600,7 @@ producer takes a façade.
 | `ClusterStreamSender` | The cluster session (Java and C# wrap `AeronCluster`). `connectColocated(aeron, memberId, …)` uses IPC ingress to the local member, falling back to UDP when it is not leader; `connect(…)` is UDP only. Both take the UDP ingress endpoint list `"0=host:port,1=host:port,…"`, needed for fallback and reconnect. The default (`PortLayout.ingressEndpoints()`, offset by `SEQERON_PORT_BASE`) covers the hosts in `SEQERON_HOSTS`, else every member on `localhost`; `PortLayout.parseHosts` and `ingressEndpoints(List)` build any other. `send` offers once and never blocks; it returns false through back pressure and elections. Call `keepAlive()` and `pollEgress()` every duty cycle. |
 | `IngressPublisher` | Encode and offer; returns `protocol.Publish`: `Published`, `Refused` (above `MAX_PAYLOAD_LENGTH`; nothing offered; final), or `Declined` (transport result; retryable). `publishPayload` takes the frame's `groupMask`, own group's bit included. `publishPayload`/`publishSystem` take pre-encoded bytes. |
 | `SystemFrame` (Java, C#) | Wraps an encoded payload in its envelope and returns the length; the offer is the caller's. |
-| `PendingSends` | Confirmed ingress. A successful offer is not a sequenced message, and a failover or a closed session silently drops what the leader had not committed. Install it as `IngressPublisher`'s tracker and on the sender via `setIngressHold`, feed it every frame off your own queue and each leadership term, and call `resendMissing` every duty cycle (spec §16 A-4, A-5). `isClosed(clusterSessionId)` says the queue has shown that session closed: replace it. A frame lost with neither a leadership change nor a session close has no boundary: `settled()` stands still while the oldest pending frame waits, so time it and close the session to make one, as the façades do. |
+| `PendingSends` | Confirmed ingress. A successful offer is not a sequenced message, and a failover or a closed session silently drops what the leader had not committed. Install it as `IngressPublisher`'s tracker and on the sender via `setIngressHold`, feed it every frame off your own queue and each leadership term, and call `resendMissing` every duty cycle, or `dropMissing` for a producer that derives what it sends from the log, as `Application` does (spec §16 A-4, A-5, A-10). `isClosed(clusterSessionId)` says the queue has shown that session closed: replace it. A frame lost with neither a leadership change nor a session close has no boundary: `settled()` stands still while the oldest pending frame waits, so time it and close the session to make one, as the façades do. |
 
 `IngressTracker` (implemented by `PendingSends`) and `IngressSender` (implemented by `ClusterStreamSender`)
 are seams; implement them only to replace those types.

@@ -25,7 +25,8 @@ failover silently loses whatever the old leader had not committed — the sessio
 `sequencer/client/PendingSends` is the confirm-on-queue tracker (spec §16 A-4, A-5): a producer gives it to
 `IngressPublisher` as its `IngressTracker` (which tracks what it places and declines while it holds or is
 full) and to the sender with `setIngressHold`, feeds it its own queue and each `LeadershipChanged`'s term, and
-resends what a term change or a closed session lost. Java and C#,
+resends what a term change or a closed session lost. `Application` drops it instead (`dropMissing`, spec A-10): its
+replicas derive what they send from the log, so the next gate opening submits what is missing. Java and C#,
 case for case, with a property test asserting exactly-once, in-order delivery across random failovers;
 `FailoverProcessTest` proves the same across a real leader kill, `csharp-client-test.sh` for C#.
 

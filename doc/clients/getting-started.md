@@ -228,7 +228,9 @@ Four things in it are worth knowing before going further:
 - **Only one replica publishes.** A co-located application runs one replica per member, and only the
   replica beside the leader publishes, so `canPublish()` is false on every other member.
 - **`Published` means placed, not sequenced.** The message reached the leader's ingress. It is sequenced
-  when it arrives back in `onSequenced`, and if a leader failover loses it first, the façade resends it.
+  when it arrives back in `onSequenced`. A leader failover can lose it first, and an `Application` does not resend it:
+  when the gate next opens, submit what your state calls for and the log lacks
+  ([`client-api.md`](client-api.md#application)). A `Gateway` does resend.
 - **`onFenced` means stop.** The replica can no longer trust its view of the log. Exit, with 70 so a
   supervisor knows to restart it ([`ops.md`](../operations/ops.md)); a restart re-reads the log.
 

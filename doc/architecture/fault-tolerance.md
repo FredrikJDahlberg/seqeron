@@ -82,7 +82,7 @@ At 100 µs pacing a producer loses about 100 frames on the second path, and on t
 tests' 20,000-frame stream, 10,000 to 15,000. `FailoverProcessTest` `SIGKILL`s the
 leader and takes the first every time; a leader stopped with `SIGTERM` leaves each path to about half the runs.
 The session survives either way, so neither side sees a fault.
-§5 describes how a producer detects and resends those frames.
+§5 describes how a producer detects those frames and what sends them again.
 
 ### 1.3 A queue held back is skipped; a node that cannot publish its queue terminates itself
 
@@ -241,7 +241,7 @@ sequencer promote the standby (§2.2) whatever the application does next; it usu
   attempt at most once a second and advancing it a step per duty cycle, and fences with `CLUSTER_SESSION_LOST`
   only if none opens within the queue-stall timeout and the attempt then under way fails, since one whose request
   an election swallowed spends its whole timeout. What was unconfirmed on the old session holds new frames
-  until the queue settles it, and what it lost is resent first (§5).
+  until the queue settles it, and what it lost is then resent by a gateway and dropped by an application replica (§5).
 
 Being superseded is not a fence. When a `GatewayActive` names a sibling, the instance's listener gets
 `onStandby`; it closes its external connections, keeps its cluster session and goes on following the queue,
@@ -476,10 +476,18 @@ session's `SessionClosed` is lost. A session whose open never committed has no `
 to an election, which the term bounds. A producer whose session the cluster closed replaces it (§2.1, §4), and
 the queue's `SessionClosed` for its own session also counts as that loss.
 
-From the first sign of a new term, or from a session's replacement, until every older frame is seen or resent,
+From the first sign of a new term, or from a session's replacement, until every older frame is seen, resent or dropped,
 `IngressPublisher` places nothing new, and the sender abandons a send already retrying through the election
-(`setIngressHold`). The lost frames are resent oldest first, never onto a session the queue has shown closed.
-The result is every frame sequenced exactly once, in order.
+(`setIngressHold`). What happens to the lost frames depends on who else could send them:
+
+- **A `Gateway`, and a tool that uses `PendingSends` itself, resends them,** oldest first, never onto a session the queue
+  has shown closed. Their messages exist nowhere else. The result is every frame sequenced exactly once, in order.
+- **An `Application` drops them** (spec A-10). Every replica holds the state that called for them, so whichever leads
+  next submits what the log still lacks, replies through `OutstandingWork` and unsolicited publishes by the same rule.
+  Its gate opens only once its own `ApplicationStarted` is on its queue, behind everything the application's earlier
+  sessions had sequenced, so what did land is in its state by then and is not submitted again. A resend could only add a
+  second copy: after a takeover the new leader has published it already. The result is every payload sequenced exactly
+  once, provided the application derives each from the log. One it does not derive is lost at an election.
 
 A producer that cannot see the leader is gone keeps placing frames until `PendingSends` is full, then places
 nothing until the new term; `ClusterProbe`'s holds 4,096, and after a leader's death resends all of them.
@@ -508,11 +516,12 @@ three client-tier harnesses are scripts under `seqeron-service/src/test/scripts`
 | `GapRecoveryTest` | a caught-up consumer drops one live frame after a leader failover, and must resume and keep delivering (§3.2) |
 | `PausedSubscriberTest` | a caught-up consumer is `SIGSTOP`ped while more than two queue windows go by; its member must stay up, with no queue-stall fatal (§1.3), and once resumed the consumer must heal the gap its eviction left (§3.2) |
 | `StoppedHolderTest` | a tethered queue subscriber on the leader is `SIGSTOP`ped under a flood; the leader must sequence on while its queue is held, the queue must be skipped at the stall timeout with every member up (§1.3), and a consumer of that queue must heal by replay (§3.2) |
+| `ResumedProducerTest` | three `TestApplication` replicas number their markers from the last one sequenced; the leader's replica is killed and restarted, the leader is paused until deposed, then the leader and its replica are killed together, all under a flood. Every marker must be on the queue once and in order, with nothing resent (§5) |
 | `SessionReplaceTest` | a `TestApplication` on a follower is `SIGSTOP`ped past its session timeout, then the other two members are, so its member has no quorum; each time it must open a new session rather than fence (§2.1, §4), and the cluster heartbeat must keep reaching it while an attempt is pending. Then both `TestGateway` instances are paused past their session timeout: the standby, designated while its own session was lost, must replace it and serve rather than fence (§2.1) |
 | `ReplayerRestartTest` | member 0's `SequencerServer` is killed under a caught-up client; the client must fail fast, and a fresh cold start must be served from the member's new derivation alone (§3.1) |
 | `GatewayHostTest` | a gateway host whose relay reads the leader, which is then killed; a `confirm` producer on the host must see every frame exactly once, in order, and the relay must move to another member. The host is then restarted, and a cold start there must catch up from its new recording (§3.3) |
 | `SnapshotTest` | the `TestGateway` pair on three members with snapshot rounds every 2 s. The standby restarts and restores, the active instance is killed and the restored one takes over, and the killed one returns as a hot standby, restoring from the file it confirmed while it served. Each restore must report the state the client traffic implies, and no instance may be fenced, so every round is also compared against the restored state (§3.4) |
-| `csharp-client-test.sh` | the C# client against three members: confirmed ingress across a leader kill (§5), a cold start from `clusterSeqNo` 1 (§3.2), a C# follow across a queue skipped under a stopped tethered subscriber (§1.3, §3.2), a C# gateway pair handed over when its active instance is killed (§2.2, §2.3), an application replica restored from a snapshot it confirmed (§3.4), and a cold start with no snapshot file on a member restarted at a cut, which must fail from its poll (§3.2) |
+| `csharp-client-test.sh` | the C# client against three members: confirmed ingress across a leader kill (§5), an application killed with the leader and killed again under the next one, going on from its state each time (§5), a cold start from `clusterSeqNo` 1 (§3.2), a C# follow across a queue skipped under a stopped tethered subscriber (§1.3, §3.2), a C# gateway pair handed over when its active instance is killed (§2.2, §2.3), an application replica restored from a snapshot it confirmed (§3.4), and a cold start with no snapshot file on a member restarted at a cut, which must fail from its poll (§3.2) |
 | `csharp-windows-test.sh` | the C# client on Windows beside a gateway host, against one member in WSL1: confirmed ingress (§5), a cold start through the gateway host (§3.2, §3.3), and the C# gateway pair handed over (§2.2, §2.3). One member, because three cannot hold Raft's heartbeats under WSL1; the leader kill is `csharp-client-test.sh`'s |
 | `DockerFailoverSoakTest` | `ROUNDS` (default 15) leader kills against `docker/compose.yml` under continuous `ProbeMarker` load, restoring each killed member before the next. Every round must change leadership and the killed member must rejoin; an observer on each surviving member must deliver in `clusterSeqNo` order throughout; and a cold start at the end must replay the whole multi-tenure history and reach live. Needs Docker and `./gradlew operatorDist` (`networkFaultTest`); CI does not run it, since `ChaosTest`'s kill-leader leg covers it, and `ROUNDS=3` is a quick local run |
 | `ReplayColdStartTest` | times a cold `ClusterProbe follow` from launch to caught up against a preloaded archive, quiet and under load. `REPLAY_PRELOAD=400000` builds the case that used to hang, which must converge in well under a second; failing to catch up indicates a replay stall (§3.2), not a slow machine |
@@ -536,7 +545,8 @@ starved of CPU, and a gateway host whose relay's member link is unrepaired, jitt
   starts with nothing pending. An application replica, restarted or newly leading, sends nothing again that an
   earlier session of its application got sequenced: it acts only once its `ApplicationStarted` is behind all of it
   (spec **S-10**), and a restarted gateway instance serves only once its own `GatewayStarted` is on its queue
-  (spec **A-11**). What a producer process held unsent when it died is lost unless the producer can regenerate it.
+  (spec **A-11**). What a producer process held unsent when it died is lost unless the producer can regenerate it: an
+  application does, from its state (§5), and a gateway has to ask its counterparty again.
   (A frame lost within one process with neither boundary — an ingress image that drops and rejoins within the
   session timeout — the façades bound by closing the session once their pending frames have stood still for 10 s
   on a live queue.)

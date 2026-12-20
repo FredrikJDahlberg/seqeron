@@ -93,7 +93,6 @@
 
 
 #include "Refusal.h"
-#include "DropReason.h"
 #include "MessageHeader.h"
 #include "Kind.h"
 #include "GroupSizeEncoding.h"
@@ -121,7 +120,7 @@ private:
     }
 
 public:
-    static constexpr std::uint16_t SBE_BLOCK_LENGTH = static_cast<std::uint16_t>(17);
+    static constexpr std::uint16_t SBE_BLOCK_LENGTH = static_cast<std::uint16_t>(8);
     static constexpr std::uint16_t SBE_TEMPLATE_ID = static_cast<std::uint16_t>(20);
     static constexpr std::uint16_t SBE_SCHEMA_ID = static_cast<std::uint16_t>(218);
     static constexpr std::uint16_t SBE_SCHEMA_VERSION = static_cast<std::uint16_t>(0);
@@ -179,7 +178,7 @@ public:
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint16_t sbeBlockLength() SBE_NOEXCEPT
     {
-        return static_cast<std::uint16_t>(17);
+        return static_cast<std::uint16_t>(8);
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t sbeBlockAndHeaderLength() SBE_NOEXCEPT
@@ -320,7 +319,7 @@ public:
         return m_actingVersion;
     }
 
-    SBE_NODISCARD static const char *firstSeqMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
+    SBE_NODISCARD static const char *commandSeqMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
     {
         switch (metaAttribute)
         {
@@ -329,175 +328,57 @@ public:
         }
     }
 
-    static SBE_CONSTEXPR std::uint16_t firstSeqId() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::uint16_t commandSeqId() SBE_NOEXCEPT
     {
         return 1;
     }
 
-    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t firstSeqSinceVersion() SBE_NOEXCEPT
+    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t commandSeqSinceVersion() SBE_NOEXCEPT
     {
         return 0;
     }
 
-    SBE_NODISCARD bool firstSeqInActingVersion() SBE_NOEXCEPT
+    SBE_NODISCARD bool commandSeqInActingVersion() SBE_NOEXCEPT
     {
         return true;
     }
 
-    SBE_NODISCARD static SBE_CONSTEXPR std::size_t firstSeqEncodingOffset() SBE_NOEXCEPT
+    SBE_NODISCARD static SBE_CONSTEXPR std::size_t commandSeqEncodingOffset() SBE_NOEXCEPT
     {
         return 0;
     }
 
-    static SBE_CONSTEXPR std::int64_t firstSeqNullValue() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int64_t commandSeqNullValue() SBE_NOEXCEPT
     {
         return SBE_NULLVALUE_INT64;
     }
 
-    static SBE_CONSTEXPR std::int64_t firstSeqMinValue() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int64_t commandSeqMinValue() SBE_NOEXCEPT
     {
         return INT64_C(-9223372036854775807);
     }
 
-    static SBE_CONSTEXPR std::int64_t firstSeqMaxValue() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int64_t commandSeqMaxValue() SBE_NOEXCEPT
     {
         return INT64_C(9223372036854775807);
     }
 
-    static SBE_CONSTEXPR std::size_t firstSeqEncodingLength() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::size_t commandSeqEncodingLength() SBE_NOEXCEPT
     {
         return 8;
     }
 
-    SBE_NODISCARD std::int64_t firstSeq() const SBE_NOEXCEPT
+    SBE_NODISCARD std::int64_t commandSeq() const SBE_NOEXCEPT
     {
         std::int64_t val;
         std::memcpy(&val, m_buffer + m_offset + 0, sizeof(std::int64_t));
         return SBE_LITTLE_ENDIAN_ENCODE_64(val);
     }
 
-    Dropped &firstSeq(const std::int64_t value) SBE_NOEXCEPT
+    Dropped &commandSeq(const std::int64_t value) SBE_NOEXCEPT
     {
         std::int64_t val = SBE_LITTLE_ENDIAN_ENCODE_64(value);
         std::memcpy(m_buffer + m_offset + 0, &val, sizeof(std::int64_t));
-        return *this;
-    }
-
-    SBE_NODISCARD static const char *lastSeqMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
-    {
-        switch (metaAttribute)
-        {
-            case MetaAttribute::PRESENCE: return "required";
-            default: return "";
-        }
-    }
-
-    static SBE_CONSTEXPR std::uint16_t lastSeqId() SBE_NOEXCEPT
-    {
-        return 2;
-    }
-
-    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t lastSeqSinceVersion() SBE_NOEXCEPT
-    {
-        return 0;
-    }
-
-    SBE_NODISCARD bool lastSeqInActingVersion() SBE_NOEXCEPT
-    {
-        return true;
-    }
-
-    SBE_NODISCARD static SBE_CONSTEXPR std::size_t lastSeqEncodingOffset() SBE_NOEXCEPT
-    {
-        return 8;
-    }
-
-    static SBE_CONSTEXPR std::int64_t lastSeqNullValue() SBE_NOEXCEPT
-    {
-        return SBE_NULLVALUE_INT64;
-    }
-
-    static SBE_CONSTEXPR std::int64_t lastSeqMinValue() SBE_NOEXCEPT
-    {
-        return INT64_C(-9223372036854775807);
-    }
-
-    static SBE_CONSTEXPR std::int64_t lastSeqMaxValue() SBE_NOEXCEPT
-    {
-        return INT64_C(9223372036854775807);
-    }
-
-    static SBE_CONSTEXPR std::size_t lastSeqEncodingLength() SBE_NOEXCEPT
-    {
-        return 8;
-    }
-
-    SBE_NODISCARD std::int64_t lastSeq() const SBE_NOEXCEPT
-    {
-        std::int64_t val;
-        std::memcpy(&val, m_buffer + m_offset + 8, sizeof(std::int64_t));
-        return SBE_LITTLE_ENDIAN_ENCODE_64(val);
-    }
-
-    Dropped &lastSeq(const std::int64_t value) SBE_NOEXCEPT
-    {
-        std::int64_t val = SBE_LITTLE_ENDIAN_ENCODE_64(value);
-        std::memcpy(m_buffer + m_offset + 8, &val, sizeof(std::int64_t));
-        return *this;
-    }
-
-    SBE_NODISCARD static const char *reasonMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
-    {
-        switch (metaAttribute)
-        {
-            case MetaAttribute::PRESENCE: return "required";
-            default: return "";
-        }
-    }
-
-    static SBE_CONSTEXPR std::uint16_t reasonId() SBE_NOEXCEPT
-    {
-        return 3;
-    }
-
-    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t reasonSinceVersion() SBE_NOEXCEPT
-    {
-        return 0;
-    }
-
-    SBE_NODISCARD bool reasonInActingVersion() SBE_NOEXCEPT
-    {
-        return true;
-    }
-
-    SBE_NODISCARD static SBE_CONSTEXPR std::size_t reasonEncodingOffset() SBE_NOEXCEPT
-    {
-        return 16;
-    }
-
-    SBE_NODISCARD static SBE_CONSTEXPR std::size_t reasonEncodingLength() SBE_NOEXCEPT
-    {
-        return 1;
-    }
-
-    SBE_NODISCARD std::uint8_t reasonRaw() const SBE_NOEXCEPT
-    {
-        std::uint8_t val;
-        std::memcpy(&val, m_buffer + m_offset + 16, sizeof(std::uint8_t));
-        return (val);
-    }
-
-    SBE_NODISCARD DropReason::Value reason() const
-    {
-        std::uint8_t val;
-        std::memcpy(&val, m_buffer + m_offset + 16, sizeof(std::uint8_t));
-        return DropReason::get((val));
-    }
-
-    Dropped &reason(const DropReason::Value value) SBE_NOEXCEPT
-    {
-        std::uint8_t val = (value);
-        std::memcpy(m_buffer + m_offset + 16, &val, sizeof(std::uint8_t));
         return *this;
     }
 
@@ -518,16 +399,8 @@ friend std::basic_ostream<CharT, Traits> & operator << (
     builder << writer.sbeTemplateId();
     builder << ", ";
 
-    builder << R"("firstSeq": )";
-    builder << +writer.firstSeq();
-
-    builder << ", ";
-    builder << R"("lastSeq": )";
-    builder << +writer.lastSeq();
-
-    builder << ", ";
-    builder << R"("reason": )";
-    builder << '"' << writer.reason() << '"';
+    builder << R"("commandSeq": )";
+    builder << +writer.commandSeq();
 
     builder << '}';
 

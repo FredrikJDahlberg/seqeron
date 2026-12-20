@@ -24,10 +24,11 @@ hosted C++ `Application` and `ClientProxy` add to the whole loop (`publish` unti
 sequenced), how many cores do they take, and what do they do at a gate edge?
 
 **The rule.** A hosted arm passes at a rate when, over at least five interleaved runs, each percentile of the whole loop
-(p50, p99, p99.9) is within the range the direct arm's own runs span plus a margin; when no command is lost at a gate edge
-(spec H-17); and when the host takes no more than the two cores of §4. The margins are **p50 25 µs, p99 250 µs, p99.9 2 ms:
-placeholders that the owner sets before the first run**. A difference smaller than the direct arm's own run-to-run spread is
-not a difference, as in `hosted-facade.md` §3. The rule is applied to each environment on its own.
+(p50, p99, p99.9) is within the range the direct arm's own runs span plus a margin; when every command lost at a gate
+edge is one the host dropped or the election took, and none is duplicated or out of order (spec A-10); and when the host
+takes no more than the two cores of §4. The margins are **p50 25 µs, p99 250 µs, p99.9 2 ms: placeholders that the owner
+sets before the first run**. A difference smaller than the direct arm's own run-to-run spread is not a difference, as in
+`hosted-facade.md` §3. The rule is applied to each environment on its own.
 
 **Arms.** All publish the same open-loop stream against the same cluster on the leader's host, interleaved within a rate,
 against a fresh cluster per rate. The cluster protocol is unchanged, so one jar serves them all.
@@ -53,17 +54,17 @@ against the arm, each run with a 30 s warm-up that is discarded and 120 s measur
 | gate edge | 18 B | flood, leader paused 4.5 s | `hosted` and `direct`, both off the cluster on the fourth host | 5 |
 
 The gate-edge set records, per run, the commands offered, sequenced and lost, any sequenced twice or out of order, the
-commands the host dropped at the edge, what the stub retains at the end, how long the gate was shut and how long after it
-reopened the last command offered before the edge was sequenced; the hosted arm must show 0 lost. It follows
-`HostedCppStubTest`'s resend scenario, so the host runs inside a gateway host on the fourth host: a host on the leader's
-member does not lead again, and the gate would never reopen. That host has too few cores to spin, so it runs with the default
-idle strategy, and the set's times are not comparable with the rate sweep's. The `direct` arm is `hop_bench` of the tag as an
-`app::Application` on the same gateway host's driver (`--off-cluster 1`, whose gate opens whoever leads), so both arms pay the
-gateway host's queue relay and UDP ingress and differ by the stub and the host alone. It does not resend; the set records what
-it loses and how often the cluster declines it, as the baseline the hosted arm's drops are read against, and does not judge
-them. Recovery times are an off-cluster client's, not a co-located one's, and the matrix's latency cells, which run
-co-located over IPC, say nothing about them. The runs of the two arms alternate in order from one repeat to the next.
-Run order within a rate is randomised.
+commands the host dropped at the edge and how long the gate was shut; the hosted arm must lose at least what the host
+dropped, since nothing is resent (spec A-10). It follows `HostedCppStubTest`'s gate-edge scenario, so the host runs
+inside a gateway host on the fourth host: a host on the leader's member does not lead again, and the gate would never
+reopen. That host has too few cores to spin, so it runs with the default idle strategy, and the set's times are not
+comparable with the rate sweep's. The `direct` arm is `hop_bench` of the tag as an `app::Application` on the same
+gateway host's driver (`--off-cluster 1`, whose gate opens whoever leads), so both arms pay the gateway host's queue
+relay and UDP ingress and differ by the stub and the host alone. Neither resends; the set records what it loses and how
+often the cluster declines it, as the baseline the hosted arm's drops are read against, and does not judge them. The
+times are an off-cluster client's, not a co-located one's, and the matrix's latency cells, which run co-located over
+IPC, say nothing about them. The runs of the two arms alternate in order from one repeat to the next. Run order within a
+rate is randomised.
 
 **Stages.** Test 1b runs in stages, each applied with `hop-analyze.py` before the next starts. Five runs per cell is the
 floor in every stage: the direct arm's range of fewer runs is narrower, so a hosted arm would fail by chance.
@@ -81,8 +82,7 @@ idle strategy is enough. The 8 KiB cell stays in stage 2 because the stub copies
 likely to grow with size; 256 B lies between the rate sweep's 18 B and 1 KiB and is run only to locate a failure there.
 
 **What a run records.** The whole-loop histogram (3%-wide buckets), the achieved rate and the stub's window
-declines; the host's `queue:` line (placed, `epochDrops`, `headDeclines`, `peakQueued`), its hosted-lag counter once a second and
-the stub's retained count; CPU per process (`pidstat 1`), `mpstat -P ALL` and context switches; the GC and safepoint logs of the
+declines; the host's `queue:` line (placed, `epochDrops`, `headDeclines`, `peakQueued`), and its hosted-lag counter once a second; CPU per process (`pidstat 1`), `mpstat -P ALL` and context switches; the GC and safepoint logs of the
 host and the members (`-Xlog:gc,safepoint`, `-Xms` equal to `-Xmx`, `-XX:+AlwaysPreTouch`, the default collector first, and
 `-XX:+UseZGC` on the host only if its pauses appear in the p99.9); `lscpu`, `uname -a`, the git sha, the Aeron version and the instance
 and image ids. **The stub's allocation in the measured window** is counted in the bench, from the first published marker to the last: the
@@ -100,7 +100,7 @@ host's is shown to be zero (`hosted-facade.md` §3.5), the stub's is not. `hoste
 | Achieved rate and the declines, with the rule for them: a declined command is retried at the same index and its latency runs from the intended send time (`HostedHopBench.cpp`, `Run::due`), so it counts; the achieved rate is reported with every percentile | run | At 50k msg/s hosted-backoff declined 8–10% of the offered commands in the runs where it declined; a percentile over completed commands alone would not show it. |
 | Leader member, and whether the leader's host also runs the bench | run | Placement is a variable; the writeback fix was shown on one leader. |
 | A run's stall flag: p99.9 ≥ 5 ms, or the recorder's max write time ≥ 10 ms | run | A flagged run is rerun and reported, not entered in the rule's comparison, so the rule measures the hop and not the volume. |
-| Per-minute percentiles, RSS of the bench, the host and the members, the stub's retained count, archive bytes and heap after GC | soak | One hour-long percentile cannot show a slope. Pass: none in RSS or retained count. |
+| Per-minute percentiles, RSS of the bench, the host and the members, archive bytes and heap after GC | soak | One hour-long percentile cannot show a slope. Pass: none in RSS. |
 | Time from `LeadershipChanged` to the first sequenced command, and the election's duration, under load | gate edge | The figure an operator plans failover around; the set records loss and catch-up but not this. |
 | `fdatasync` latency (`bpftrace`) beside the sequencer's p99.9 | sync comparison | The comparison reports the rate's latency, not what the forced write itself costs. |
 | Producers: 1, 4 and 16 sessions at the same total rate, `direct` and `hosted-spin` | 20k and 100k msg/s | Every set has one producer; the sequencer exists to merge many. Reported, not judged by the rule. |
@@ -135,7 +135,7 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
 - `hosted_hop_bench` (`seqeron-client/src/test/cpp-bench/HostedHopBench.cpp`, CMake target of the same name): the open-loop generator over the
   real `hosted::Application`. `--payload` sets the marker's length (18 to 8875 B) and `--warmup-ms` the discarded warm-up (default 20% of
   the run). It prints the reported loop's p50, p99, p99.9 and max, the declines after the warm-up (all of them, and the stub's window
-  declines among them; the warm-up's own as `warmup_declines=`), the retained count, the allocations, and `hist=`, the reported latencies
+  declines among them; the warm-up's own as `warmup_declines=`), the allocations, and `hist=`, the reported latencies
   as nanosecond buckets, 32 to each power of two (3% wide). `hop-analyze.py` merges a cell's histograms and prints the merged p50 to p99.99
   and max beside the medians; they read up to 3% low.
 - The `direct` arm is `hop_bench` of the tag `cpp-direct-client-final`, built in a separate checkout against the same Aeron version
@@ -171,12 +171,13 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
 - `hop-gate-edge.sh` runs the gate-edge set: a fresh cluster per arm and repeat, a gateway host on `MULTIHOST_CLIENT` (with the
   stub's host inside it for `hosted`), `hosted_hop_bench` or `hop_bench direct` with `--flood-ms` offering markers as fast as
   they are taken, the leader's member stopped (`node.sh pause`) for `HOP_EDGE_PAUSE_S`, and a line per run with a verdict.
-  Hosted passes with nothing lost, duplicated or out of order, the stub retaining nothing, an edge seen and at least one
-  command dropped by the host (else the edge proved nothing); direct with nothing duplicated or out of order and an edge seen;
+  Hosted passes with nothing duplicated or out of order, an edge seen, at least one command dropped by the host (else the
+  edge proved nothing) and at least as many lost, since nothing is resent (spec A-10); direct with nothing duplicated or out of order and an edge seen;
   both with `hop-order-check.py`'s comparison of the members. It exits 1 if any run fails. The flood ends at `HOP_EDGE_FLOOD_MS`;
   a run that offers `HOP_EDGE_COUNT` markers (default 60 million) fails, since the pause may then come after the last one. A marker's
   index is 28 bits in both benches, so a run holds 268 million, and a larger `--count` is refused.
-  On c6in.8xlarge members, five runs of each arm, twice (two launches): hosted lost, duplicated and reordered nothing, the host
+  On c6in.8xlarge members, five runs of each arm, twice (two launches), while the stub still resent (before
+  `protocolVersion` 3): hosted lost, duplicated and reordered nothing, the host
   dropped 1024–3072 commands at the edges (1024 per pass over a full window), the stub retained none, and the gate was shut 0.2–0.7 ms
   and recovered in 8.9–22.5 ms; direct lost, duplicated and reordered nothing either, saw 1–3 edges, and recovered in 1.7–20.6 ms,
   the client's offers being declined (44–59 million) while the stopped leader back-pressures ingress. In the second launch two direct

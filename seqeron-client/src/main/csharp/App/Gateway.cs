@@ -595,6 +595,9 @@ public sealed class Gateway : IDisposable
             return !_gateway._lifecycle.IsAnnounced;
         }
 
+        // What a gateway sends comes from its connections, not from the log: only it can send that again.
+        public bool ResendsLost => true;
+
         // The designated instance: a standby serves no one.
         public bool IsActing()
         {

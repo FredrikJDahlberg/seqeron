@@ -1292,16 +1292,18 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   lost to an election, which the term bounds. If the producer sees an own frame that differs from its oldest pending one,
   per-session order no longer holds (usually because the sequencer rejected a frame, S-7), and the
   producer MUST fence. (`PendingSends`)
-- **A-5. Lost frames are resent before anything new.** From the first sign of a newer term (egress
+- **A-5. Lost frames are resent, or dropped, before anything new.** From the first sign of a newer term (egress
   `NewLeader` or the queue's `LeadershipChanged`, whichever comes first) until every older pending frame
-  has been seen or resent, the producer MUST NOT place a new frame. This includes a send already
+  has been seen, resent or dropped, the producer MUST NOT place a new frame. This includes a send already
   retrying through the election: the sender learns of the new leader inside that retry, abandons the
   send and reports it not placed, with the session still open (`setIngressHold`, in both
   `ClusterStreamSender`s). The same holds from the replacement of a session until every frame pending
-  on the old one has been seen or resent, since only the queue settles them. Lost frames MUST be resent
+  on the old one has been seen, resent or dropped, since only the queue settles them. A producer whose messages exist
+  nowhere else, a gateway instance or a tool, MUST resend lost frames
   oldest first, once the sender stamps a term the queue has reached, on a session the queue has not shown
   closed. A frame already in the log is never pending after it appears on the queue, so a resend
-  creates no duplicate. (`PendingSends`)
+  creates no duplicate. An application replica MUST drop them instead (**A-10**). Only a lost frame may be dropped: one
+  stamped with the new term may still arrive. (`PendingSends`)
 - **A-6. Snapshot records are deterministic.** Every instance of a source MUST serialize the same state at
   a round's cut to the same records, byte for byte: no hash-map iteration order, no local time, no node
   identity. The header the façade writes is part of the records, and is identical on every instance by
@@ -1324,7 +1326,7 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   changes (**S-8**), so one resolution holds for the producer's life and the hot path carries a mask
   resolved once. The publish path MUST
   itself add the producer's own group's bit to every frame: a frame missing from its own queue is
-  counted lost and resent (**A-4**, **A-5**), and the resend duplicates it on every other queue it
+  counted lost and sent again (**A-4**, **A-5**, **A-10**), which duplicates it on every other queue it
   reached under a new `clusterSeqNo`, which **A-3** cannot drop. A reply carries its request's `groupMask`, which already
   names the requester's group and the replier's, so every group that saw the request, and holds it
   outstanding, sees its reply (**A-2**). The façades resolve the names they are built with, and hand
@@ -1341,10 +1343,17 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   pending at a `LeadershipChanged`, or lost, is dropped rather than resent, since it names its term; the replica
   submits another. A replica that sees another session's `ApplicationStarted` after its own MUST drop what it
   has pending, which **S-10** refuses, and MUST NOT submit another until a later term makes its own member
-  leader, or, off the cluster, until it restarts. What it drops is lost, not resent: an unsolicited `Publish` the
-  façade had offered and the queue had not yet shown is never sequenced, and nothing tells the application which
-  (it is logged as a count), so an application derives such a publish from state and does not count on one in
-  flight at a deposition. A `Reply` is unaffected, since **A-2** redispatches it. (`ApplicationBinding`, `PendingSends`)
+  leader, or, off the cluster, until it restarts. (`ApplicationBinding`, `PendingSends`)
+
+  **A replica resends nothing.** Its lost frames (**A-4**) are dropped, logged as a count, whichever replica leads next,
+  itself included. Every replica holds the state that called for them, so the next to open its gate sends what the log
+  lacks: a reply by **A-2**, and anything else by the same rule. An application therefore MUST derive every payload it
+  publishes from the log, unsolicited ones included, and at each opening of its gate MUST submit what that state calls
+  for and the log does not hold. One that a sequenced message calls for can be held in `OutstandingWork` under that
+  message's `clusterSeqNo`, and discharged when the publish is sequenced. Since the opening waits for everything the
+  application's sessions will ever have sequenced, nothing is submitted twice. A message that exists only in the process
+  that sends it belongs on a gateway. The same holds for the `SnapshotEnd` of a round the replica is publishing: it
+  places it again at the next opening if its queue has not shown it and no other member has led since.
 - **A-11. A gateway instance serves once its own `GatewayStarted` is on its queue.** A designated instance MUST
   submit its `GatewayStarted` and MUST open its gate only once its queue shows that frame from its own session
   with its own `gatewayId`. One from before it was submitted, or from another session, does not count. Case 3 of
@@ -1499,8 +1508,7 @@ Host → client, stream 303:
 | `Role` | `active`, `firstConnectionId` | Gateway only: `onActivated` / `onStandby`, sent before the `Gate` that follows it; the stub allocates connection ids from `firstConnectionId` (**H-4**) |
 | `CaughtUp` | `clusterSeqNo` | `onCaughtUp` |
 | `SnapshotCut` | `roundId` | write the records for this cut (**H-6**); `roundId` only pairs the cut with its records and end, numbered by the host within the attachment, and the cluster's round is the host's `seqeron_app_snapshot_round` (`ops.md`) |
-| `Dropped` | `firstSeq`, `lastSeq`, `reason` (`EPOCH`, `REFUSED`) | the host did not place the `Publish` commands `firstSeq` to `lastSeq` (**H-17**) |
-| `Resolved` | `through` | every `Publish` up to `commandSeq` `through` is decided; those not placed were named by a `Dropped` before it (**H-17**) |
+| `Dropped` | `commandSeq` | the façade refused the `Publish` numbered `commandSeq` (**H-17**) |
 | `Fenced` | `error`, `detail` | `onFenced`: terminal |
 
 Client → host, stream 304. The host queues a command and places it later (**H-3**, **H-5**); it handles the
@@ -1542,14 +1550,16 @@ concern the listener apply unchanged.
   counted, otherwise, as the consensus module acts on ingress only in its current term and drops the rest without a
   reply. A command is therefore never placed under a gate other than the one its client decided it under: one in
   flight over an edge is dropped, never placed late. What a client does not get placed at an edge is exactly what it stamped with
-  an earlier epoch that the host had not yet placed, and the host reports each such `Publish` (**H-17**). The client runs `OutstandingWork.onNotLeader()` when it applies
+  an earlier epoch that the host had not yet placed. The host reports none of it: the `Gate` says it, and the client's
+  state says what to submit again (**A-10**). The client runs `OutstandingWork.onNotLeader()` when it applies
   `Gate` with `leading=false`, before anything else it does on that event, and **A-2** redispatches the tracked work
   at the next open.
 - **H-4. A command is an offer, as in a direct façade.** `publish` and `reply` return at once with the result of an
   offer (`protocol.Publish`), `openConnection` with an id or `NO_CONNECTION`, and the host sends nothing back.
   `Published` means the stub offered the command to stream 304, which the host places if its epoch is still current
   when it reaches the head of the queue (**H-3**); the host's confirmed ingress (**A-4**, **A-5**) carries it on
-  from there. The stub retains the command until the host reports its fate and resends one that was dropped at an edge (**H-17**), so a `Published` `Publish` is lost only with the client or the host process.
+  from there. One in flight at an edge may be lost, in the queue by its epoch or in the cluster with the election, and
+  neither the stub nor the host resends it (**A-10**).
   `Declined` is retryable: the stub's mirror says the gate is shut or ingress held (**H-16**), the command window is
   full (**H-5**), or stream 304 is back-pressured or not yet connected. `Refused` is final and is the stub's own
   check, the direct façade's local ones: a payload above `MAX_PAYLOAD_LENGTH`, a retired `payloadId`, a `groupMask`
@@ -1664,31 +1674,16 @@ concern the listener apply unchanged.
   `isCaughtUp()` and `lastClusterSeqNo()` return what the stub last applied from `Gate`, `CaughtUp` and `Payload`,
   and from its own `Activated(true)` (§17.5). They lag the host by a hop and the client's polling, so a `publish`
   that passes the stub's check can reach the host after the gate has closed, where its epoch has passed and it is
-  dropped (**H-3**). The `Gate` that closed it reaches the client in stream order, the host reports the drop and the
-  stub resends the `Publish` (**H-17**); `OutstandingWork` redispatches a `Reply` (**A-2**) as it does for work the
-  cluster lost at a failover.
-- **H-17. A `Publish` the host does not place is reported, and the stub resends it.** An Application stub numbers its
-  `Publish` commands `commandSeq` 1, 2, … within an attachment, stamps each with it, and keeps the encoded command
-  until the host has decided its fate; the retained bytes are bounded by twice `commandWindow` plus one command, and a `publish` that finds no room declines. The
-  host decides a `Publish` when it leaves the queue: placed, or not placed. For each run of consecutive `Publish`
-  commands not placed it sends `Dropped(firstSeq, lastSeq, reason)` on stream 303 and, once it has placed or
-  dropped what it takes in a duty cycle, `Resolved(through)` for the highest `commandSeq` decided. Stream order puts
-  every `Dropped` below `through` before the `Resolved`, so a stub that applies the events in order has the
-  complete fate of every `Publish` up to `through`: one that no `Dropped` names was placed, and the stub frees it.
-  `EPOCH` is a command whose epoch had passed (**H-3**). After the `Gate` that opens the new epoch, and once
-  `Resolved` covers every `Publish` stamped with an earlier epoch, the stub resends the `EPOCH` ones in
-  their original order and before any new `Publish`, each under a fresh `commandSeq` and the new epoch; until then
-  `publish` returns `Declined`. A resend the window or stream 304 declines is retried on the next duty cycle. The
-  `Publish` commands keep their order among themselves across any number of edges.
-  `REFUSED` is a command the host's façade refused (an unaddressable `groupMask`, a frame the sequencer would
-  reject), which the stub's own checks (**H-4**) should have caught. It is final: the stub does not resend it, and
-  raises the fault from its duty cycle as `ClusterError.CLIENT_PROTOCOL`, as for any breach of this protocol. A
-  group change cannot cause it, since the stub and the host resolve the same table, which is fixed (**S-8**). A
-  `Publish` the façade declines stays at the head of the queue (**H-5**) and is neither. A Gateway stub's `Publish`,
-  `Reply`, `OpenConnection`, `CloseConnection` and `GateClosed` carry `commandSeq` 0 (or none) and are not retained: a `Reply` is
-  tracked by **A-2**, and the others belong to a connection or an edge that the same edge ends. Nothing is retained
-  across an attachment: a client or host that is lost loses what it had not placed, as a direct producer that
-  dies does.
+  dropped (**H-3**). The `Gate` that closed it reaches the client in stream order, and the client submits again what its
+  state still calls for at the next opening (**A-10**), as it does for work the cluster lost at a failover.
+- **H-17. A `Publish` is numbered, and a refused one is reported.** An Application stub numbers its `Publish` commands
+  `commandSeq` 1, 2, … within an attachment and stamps each with it, and the host fences a client whose next one skips or
+  repeats a number. A Gateway stub's `Publish` carries `commandSeq` 0. A `Publish` the host's façade refuses (an
+  unaddressable `groupMask`, a frame the sequencer would reject) the stub's own checks (**H-4**) should have caught. The
+  host answers it with `Dropped(commandSeq)`, and the stub raises the fault as `ClusterError.CLIENT_PROTOCOL`, as for
+  any breach of this protocol. A group change cannot cause it, since the stub and the host resolve the same table, which
+  is fixed (**S-8**). A command the façade declines stays at the head of the queue (**H-5**), and one whose epoch has
+  passed is dropped and counted (**H-3**); neither is reported.
 
 ### 17.5 Where a hosted façade differs from a direct one
 
@@ -1700,16 +1695,12 @@ What `client-api.md` states for the hosted column. Every callback maps one to on
 are the cluster's and are unchanged: each gateway instance is a host and a client, and the cluster designates one.
 Where they differ:
 
-- **`Published` survives a gate edge (H-17).** Where the direct call that would have reached a shut gate returns
-  `Declined`, the hosted `publish` returns `Published` and the stub resends the command after the edge, so an
-  Application tracks its publishes in `OutstandingWork` (A-2) exactly as it does against a direct façade: a reply by
-  the request it answers, and nothing more. The one new rule is for a `Publish` the host refuses, which is a
-  protocol fault and not a retry (**H-17**). A Gateway's commands lost at an edge belong to connections the same
-  edge dropped.
-- **H-17 does not cover a deposition.** A `Publish` the host placed is freed by the stub at `Resolved`, but a replica
-  deposed by another session's `ApplicationStarted` drops the frames it had offered and the queue had not yet shown
-  (**A-10**), and neither the host nor the stub reports them. Unsolicited `Publish` commands in flight at that point
-  are at-most-once, as for a direct façade; the host logs only how many.
+- **`Published` reaches the host, not the cluster.** Where the direct call that would have reached a shut gate returns
+  `Declined`, the hosted `publish` returns `Published` and the host drops the command by its epoch (**H-3**). Nothing
+  new follows for the application: against a direct façade too, a `Published` payload in flight when the gate closes
+  may be lost and is not resent, and the next opening submits what the state still calls for (**A-10**). The one new
+  rule is for a `Publish` the host refuses, which is a protocol fault and not a retry (**H-17**). A Gateway's commands
+  lost at an edge belong to connections the same edge dropped.
 - **`onActivated` returns a boolean.** The host's listener sends `Role(active, firstConnectionId)` and waits for
   the client's `Activated(opened)`, calling `keepAlive()` as it spins, then returns that value; `false` is retried
   on the next `doWork()`, as in a direct gateway. It blocks the host's duty cycle for as long as the client's dial
@@ -1737,7 +1728,7 @@ Where they differ:
 | failure | effect |
 | --- | --- |
 | client crashes or hangs | its heartbeat counter is stale for `clientTimeoutMs` or its stream 304 image goes away: host closes the façade (`CLIENT_LOST`), session released; standby takes over. A hung client that resumes finds its stream 303 image gone, or never connected within `hostTimeoutMs` of `Attached`, and exits 70 (`HOST_LOST`) |
-| host crashes or hangs | its heartbeat counter is stale for `hostTimeoutMs` or its stream 303 image goes away: the client exits 70 (`HOST_LOST`); the cluster times out the host's session within `sequencer.sessionTimeoutMs` regardless; the restarted client restores from the newest confirmed snapshot and replays the rest (**H-8**), and the restarted host's façade binds its session with its own `ApplicationStarted` or `GatewayStarted` (**A-10**, **A-11**), so nothing the old session placed is resent and nothing it did not place is retained (**H-17**) |
+| host crashes or hangs | its heartbeat counter is stale for `hostTimeoutMs` or its stream 303 image goes away: the client exits 70 (`HOST_LOST`); the cluster times out the host's session within `sequencer.sessionTimeoutMs` regardless; the restarted client restores from the newest confirmed snapshot and replays the rest (**H-8**), and the restarted host's façade binds its session with its own `ApplicationStarted` or `GatewayStarted` (**A-10**, **A-11**), so nothing the old session sent is resent or sequenced late |
 | member leader changes | host emits `Gate(leading=false)` with a new epoch in stream order and drops every command of an earlier epoch (**H-3**); the client's unanswered leader work is redispatched at the next open (**A-2**) |
 | client slower than the queue | host back-pressured and the client reads nothing of stream 303 for half the queue-stall timeout: `CLIENT_STALLED`; a slow client that keeps reading is not fenced |
 | host's cluster session lost | the façade's own rules (`client-api.md`, "Guarantees"); `Fenced` is forwarded |

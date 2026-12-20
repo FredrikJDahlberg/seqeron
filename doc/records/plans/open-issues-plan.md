@@ -1,7 +1,7 @@
 # Open issues and proposed solutions
 
 Written 2026-11-25, at `5ae0f9f4` (after v0.19.0); 2.2 and 2.3 revised 2026-11-28. It collects what the reviews and plans in `doc/records/` leave
-open. 2.1, 2.2, steps 1 to 7 of 2.3 and the first row of 2.4 are implemented; every other solution here is proposed. Items marked *(not rechecked)* are taken from their source
+open. 2.1, 2.2, 2.3 and the first row of 2.4 are implemented; every other solution here is proposed. Items marked *(not rechecked)* are taken from their source
 without a second look at the code. No test was run.
 
 ## 1. Summary
@@ -108,7 +108,7 @@ it sends only what is missing. The frame header does not change.
    instance is not, so `GatewayLifecycle` opens the gate when the queue shows its `GatewayStarted`, not when it is
    placed.
 4. **Loss with no boundary.** If the oldest pending frame stays unseen past a timeout while the queue is live, the
-   producer closes its session, and `SessionClosed` settles what was lost. An application resends on a new session; a
+   producer closes its session, and `SessionClosed` settles what was lost. An application goes on with a new session; a
    serving gateway fences and its standby is promoted.
 5. **Unsent frames** are recovered by the producer:
 
@@ -136,53 +136,47 @@ Order of work:
 4. `ApplicationStarted`: spec rule, sequencer, its snapshot format, the three `systemEventType` tables, the façades, a
    `LOG_VERSION` raise. Remove the drain.
 5. The gateway gate.
-6. Check the hosted resend rule (H-17) across a host restart. Traced: a restarted host binds a new session (A-10, A-11), so replies are neither lost nor duplicated; an unsolicited `Publish` undecided at the host's death is lost, as for a producer that dies. Stated in spec §17.6.
+6. Check the hosted resend rule (H-17, since retired) across a host restart. Traced: a restarted host binds a new session (A-10, A-11), so replies are neither lost nor duplicated; an unsolicited `Publish` undecided at the host's death is lost, as for a producer that dies. Stated in spec §17.6.
 7. Spec §16, `fault-tolerance.md` §7, `client-api.md`.
-8. **Report discarded frames.** A replica that another session's `ApplicationStarted` deposes drops its unconfirmed
-   frames (A-10) and says only how many, in the log, so an application cannot tell which unsolicited `Publish` was
-   lost; a hosted stub has already freed them at `Resolved` (H-17 covers only commands the host did not place). Give
-   the façade a callback naming what was dropped, in the three languages, and for the hosted façade an event to the
-   stub. `PendingSends` holds bytes and sequence numbers, not application ids, so it needs the frame's payload id or
-   a caller's token kept beside each pending frame. Decide first whether to do it at all: the contract today is that
-   an unsolicited `publish` is derived from state, and a report helps only an application that cannot derive it.
-   Test: a deposition under a flood names exactly the frames missing from the queue.
+8. Report discarded frames to the application. Not needed: an application submits what its state lacks at every
+   opening, so there is nothing to name ("An `Application` drops at an election" below).
 
 Done when a producer killed and restarted mid-send, across a leader kill, leaves each frame on the queue exactly once,
 in every client language that confirms sends.
 
 #### Two more duplicates
 
-Found 2026-12-20 by reading the code. The first is fixed; `ExactlyOnceReplyPropertyTest`'s second property covers it.
-The second is open: `HostedCppStubTest`'s `aCppStubResendsNothingOnceAnotherReplicaHasTakenTheApplication` fails until
-its fix lands, and runs only with `-PknownDuplicates` and `HOSTED_PROBE`.
+Found 2026-12-20 by reading the code. Both are fixed. `ExactlyOnceReplyPropertyTest`'s second property covers the
+first, and `HostedCppStubTest`'s `aCppStubResendsNothingOnceAnotherReplicaHasTakenTheApplication` the second.
 
 | case | cause |
 |---|---|
 | **Gap recovery.** The leader's replica loses its place on the queue with a reply in flight, catches up and dispatches the request again | falling behind shuts the gate, so `onNotLeader()` forgets the dispatch. The session and term are unchanged, so `ApplicationBinding.isBound` still holds and the gate reopens without looking at `PendingSends`. Step 3's drain looked; step 4 (`384e6b99`) removed it. Rare: an eviction from the queue rests longer than the session timeout, so it takes a short gap with the reply still in flight. Reproduced in the model only |
-| **Stale hosted resend.** A C++ stub resends a `Publish` after another member has led and published the same from state | the stub keeps what the host dropped at an edge (H-17) until its gate next opens, whoever led in between. A direct replica drops its pending frames on a takeover (A-10). Reproduced on a cluster: all 16 commands retained were sequenced after the takeover |
+| **Stale hosted resend.** A C++ stub resends a `Publish` after another member has led and published the same from state | the stub kept what the host dropped at an edge (the former H-17) until its gate next opened, whoever led in between. Reproduced on a cluster: all 16 commands retained were sequenced after the takeover |
 
-The fix of the first holds whatever is decided below: the gate also waits for nothing pending before it reopens
-(`ApplicationBinding.mayOpen`, Java and C#; A-10).
+The first is fixed by the gate also waiting for nothing pending before it reopens (`ApplicationBinding.mayOpen`, Java
+and C#; A-10), the second by the decision below.
 
-#### Alternative: an `Application` drops at an election instead of resending
+#### An `Application` drops at an election instead of resending
 
-Proposed, not decided. `Gateway`, and a producer that uses `PendingSends` itself, keep the resend: nothing else holds
+Decided 2026-12-20 and built. `Gateway`, and a producer that uses `PendingSends` itself, keep the resend: nothing else holds
 their messages.
 
-`PendingSends` resends an `Application`'s lost frames under the new term. For a reply that is redundant, since
-`OutstandingWork` would dispatch the request again. For an unsolicited `publish` it helps only when the same replica
-goes on leading: on a takeover the frame is dropped, so the application must derive it from state anyway.
+`PendingSends` resent an `Application`'s lost frames under the new term. For a reply that was redundant, since
+`OutstandingWork` would dispatch the request again. For an unsolicited `publish` it helped only when the same replica
+went on leading: on a takeover the frame was dropped, so the application had to derive it from state anyway.
 
 The change:
 
-1. At a `LeadershipChanged`, or when its session is replaced, an `Application` drops every pending frame and resends
-   none. Its gate is shut by then.
+1. At a `LeadershipChanged`, or when its session is replaced, an `Application` drops the pending frames that are lost
+   (`PendingSends.dropMissing`) and resends none. Its gate is shut by then. One stamped with the new term may still
+   arrive, so it stays pending, and ingress held, until the queue settles it.
 2. It sends `ApplicationStarted` and opens when its queue shows it, as today.
 3. At every opening the application sends what its state says is missing: `OutstandingWork` for replies, and the same
    rule for an unsolicited `publish`. One caused by a sequenced message can be tracked in `OutstandingWork` too, keyed
    by that message's `clusterSeqNo` and discharged when the publish is sequenced.
 
-Why it should be safe:
+Why it is safe:
 
 - After an election, an earlier term's frame not on the queue before the `LeadershipChanged` is lost (A-4).
 - After a session is replaced, a frame of the old one is either ahead of the new `ApplicationStarted` on the queue, and
@@ -197,32 +191,33 @@ What must stay:
 - **No drop on gap recovery.** The session and term are unchanged and the frames may still arrive, so the gate waits for
   them, as above.
 
-| | resend (today) | drop |
+| | resend (before) | drop |
 |---|---|---|
 | unsolicited `publish` in flight, same member re-elected | resent | the application sends it again |
 | the same, another member takes over | lost | the same |
 | stale hosted resend | needs an event from host to stub, and the stub to discard | cannot happen: the stub keeps nothing |
 | C++ stub | `RetainedCommands`, and H-17's `Dropped` and `Resolved` for an epoch | removed; a refused command is still reported |
 | step 8, reporting discarded frames | open | not needed: nothing in flight at an election survives |
-| `SnapshotEnd` in flight at an election | resent if the same member leads | lost, so that round is not confirmed for this source; `SnapshotTaker` could keep it until sequenced |
+| `SnapshotEnd` in flight at an election | resent if the same member leads | lost; the same replica places it again at its next opening (`SnapshotTaker.onGateOpened`), and if another member leads, the round is not confirmed for this source, as before |
 | contract | `Published` survives an election unless another replica takes over | `Published` never survives an election |
 
 The cost is the last row. An application that publishes unsolicited and does not derive it from state loses messages at
-every election rather than at some. `client-api.md` does not state that requirement today, and must either way.
+every election rather than at some. A-10 and `client-api.md` now state the requirement.
 
-Recommendation: take it. It removes code and leaves one recovery rule. The other choice is to keep the resend, have the
-host tell the stub of a takeover, and have the stub discard what it retained.
+The host and the stub no longer speak the same protocol as before: `protocolVersion` is 3, and a stub and a host of
+different versions refuse each other, so they are upgraded together.
 
-Order of work, if taken:
+Order of work:
 
 1. Failing tests for the two duplicates above. Done.
 2. The gap-recovery fix. Done.
 3. Drop instead of resend in the Java and C# `Application`; extend `ExactlyOnceReplyPropertyTest` with an
-   unsolicited publish derived from state.
-4. Retire the stub's retention, and change H-4, H-17 and §17.5.
+   unsolicited publish derived from state. Done.
+4. Retire the stub's retention, and change H-4, H-17 and §17.5. Done.
 5. A-5, A-10, `fault-tolerance.md` §5 and §7, and `client-api.md`, with the derive-from-state requirement. Update the
-   tests that count an `Application`'s markers across an election.
-6. The done-when above: a producer killed mid-send that resumes its own work, in Java, hosted and C#.
+   tests that count an `Application`'s markers across an election. Done.
+6. The done-when above: a producer killed mid-send that resumes its own work. In Java, `ResumedProducerTest`; hosted,
+   `HostedCppStubTest`'s `aKilledCppClientIsResumedFromTheLog`; in C#, phase D of `csharp-client-test.sh`.
 
 ### 2.4 Small defects
 

@@ -25,6 +25,6 @@ public interface IIngressTracker
     /// <param name="leadershipTermId">the new leader's term</param>
     void OnNewLeader(long leadershipTermId);
 
-    /// <summary>Whether frames from an earlier term may still need resending ahead of any new one.</summary>
+    /// <summary>Whether frames from an earlier term may still have to be settled ahead of any new one.</summary>
     bool IsHolding { get; }
 }

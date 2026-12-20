@@ -97,6 +97,12 @@ final class Session implements AutoCloseable {
 
         /** Whether this instance acts for its producer right now: a stall fences only one that does. */
         boolean isActing();
+
+        /**
+         * Whether frames an election or a closed session lost are resent (A-5). An instance that derives what it sends
+         * from the log says no: they are dropped, and it sends again what its state then lacks (A-10).
+         */
+        boolean resendsLost();
     }
 
     private final Dispatch dispatch;
@@ -282,8 +288,17 @@ final class Session implements AutoCloseable {
         }
         work += sender.pollEgress();
         sender.keepAlive();
-        work += pending.resendMissing(sender);
+        work += dispatch.resendsLost() ? pending.resendMissing(sender) : dropMissing();
         return work;
+    }
+
+    private int dropMissing() {
+        final int dropped = pending.dropMissing(sender);
+        if (dropped > 0) {
+            Logger.info(Logger.CoreComponent.Cluster, null,
+                        "%d unconfirmed frames are not resent: an election or a closed session lost them", dropped);
+        }
+        return dropped;
     }
 
     /**
@@ -319,7 +334,7 @@ final class Session implements AutoCloseable {
         }
     }
 
-    /** Send nothing new while this holds: an older term's frames are still unseen or unresent. */
+    /** Send nothing new while this holds: an older term's frames are still unseen, and neither resent nor dropped. */
     boolean isHolding() {
         return pending.isHolding();
     }

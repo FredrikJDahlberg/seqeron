@@ -86,7 +86,7 @@ public sealed class ColocatedApp : IApplicationListener
             int work = _app.DoWork();
             long now = Stopwatch.GetTimestamp();
             // CanPublish is the gate and the failover hold in one: shut while this node does not lead, and shut while
-            // PendingSends is still resending what the last leader change lost.
+            // it is not yet known what the last leader change lost.
             if (_app.CanPublish && now >= nextPingTicks)
             {
                 Ping();
@@ -112,7 +112,7 @@ public sealed class ColocatedApp : IApplicationListener
         BinaryPrimitives.WriteInt64LittleEndian(body, _pingSentTicks);
         if (_app.Publish(PingPayloadId, body) != Publish.Published)
         {
-            // Declined: the gate shut, ingress is held behind a resend, or the transport is back-pressured. Next
+            // Declined: the gate shut, ingress is held after a leader change, or the transport is back-pressured. Next
             // second's ping is the retry.
             _pingSentTicks = 0;
         }

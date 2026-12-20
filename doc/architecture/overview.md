@@ -80,7 +80,8 @@ All three speak the same protocol.
   `clusterSeqNo` order.
 - **`ClusterStreamSender`** and **`IngressPublisher`** submit: a cluster session over IPC when the
   producer shares a host with the leader, over UDP otherwise.
-- **`PendingSends`** confirms ingress on the queue and resends what a failover lost.
+- **`PendingSends`** confirms ingress on the queue and settles what a failover lost: a `Gateway` resends it, and an
+  `Application` drops it and submits again what its state still calls for.
 - **`Gateway`** and **`Application`** are the two façades, one per kind of producer. Each assembles the
   pieces above into one duty cycle, with the election or leader gate and the fences, so an application
   writes its own logic and none of seqeron's.
@@ -188,8 +189,10 @@ A send that succeeds means the message reached the leader, not the log. A leader
 uncommitted ingress with it, and the producer's session survives, so neither side sees an error. The
 client tier closes that gap: `PendingSends` holds every message until the producer's own queue shows it. A
 term change, or the `SessionClosed` of the session a message went out on, identifies exactly which messages
-were lost; the producer places nothing new until those are resent, oldest first. Each message is then
-sequenced exactly once, in order, across any number of leader failovers and session replacements.
+were lost; the producer places nothing new until those are settled. A `Gateway` resends them, oldest first, and each of
+its messages is then sequenced exactly once, in order, across any number of leader failovers and session replacements.
+An `Application` drops them: every replica holds the state that called for them, so whichever leads next submits what the
+log lacks, once everything its earlier sessions had sequenced is in that state.
 
 ## Failure handling
 
@@ -198,7 +201,7 @@ sent them; authentication belongs at the system's external edges.
 
 | failure | what happens | recovery |
 | --- | --- | --- |
-| leader lost | Aeron Cluster elects a new leader; the sequencer emits `LeadershipChanged` | the stream continues at the next `clusterSeqNo`; producers resend what the old leader had not committed |
+| leader lost | Aeron Cluster elects a new leader; the sequencer emits `LeadershipChanged` | the stream continues at the next `clusterSeqNo`; gateways resend what the old leader had not committed, and the next leader's application replica submits what the log lacks |
 | member lost | the others keep quorum | the member restarts and replays the log, rebuilding its queues |
 | a queue held back by a subscriber for the stall timeout | the member revokes the queue and reopens it at the log's position; the member keeps running | its consumers heal the skipped frames by replay |
 | a member cannot publish its queue | the member terminates (exit 70) rather than drop a frame | as for a lost member |

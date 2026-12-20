@@ -98,7 +98,7 @@ public final class ColocatedApp implements Application.Listener {
             final int work = app.doWork();
             final long now = System.nanoTime();
             // canPublish() is the gate and the failover hold in one: shut while this node does not lead,
-            // and shut while PendingSends is still resending what the last leader change lost.
+            // and shut while it is not yet known what the last leader change lost.
             if (app.canPublish() && now >= nextPingNs) {
                 ping();
                 nextPingNs = now + PING_INTERVAL_NS;
@@ -115,7 +115,7 @@ public final class ColocatedApp implements Application.Listener {
         pingSentNs = System.nanoTime();
         pingBody.putLong(0, pingSentNs, ByteOrder.LITTLE_ENDIAN);
         if (app.publish(PING_PAYLOAD_ID, pingBody, 0, Long.BYTES) != Publish.PUBLISHED) {
-            // DECLINED: the gate shut, ingress is held behind a resend, or the transport is back-pressured.
+            // DECLINED: the gate shut, ingress is held after a leader change, or the transport is back-pressured.
             // Next second's ping is the retry.
             pingSentNs = 0;
         }

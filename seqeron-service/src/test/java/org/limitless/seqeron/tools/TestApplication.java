@@ -1,6 +1,7 @@
 package org.limitless.seqeron.tools;
 
 import io.aeron.Aeron;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -12,6 +13,7 @@ import org.limitless.seqeron.app.ClusterError;
 import org.limitless.seqeron.app.GroupDirectory;
 import org.limitless.seqeron.app.Payload;
 import org.limitless.seqeron.app.SnapshotListener;
+import org.limitless.seqeron.protocol.Publish;
 import org.limitless.seqeron.sbe.probe.ProbeMarkerDecoder;
 import org.limitless.seqeron.util.IdleStrategies;
 import org.limitless.seqeron.util.Logger;
@@ -26,6 +28,11 @@ import org.limitless.seqeron.util.Logger;
  * clusterSeqNo}s in order, so a replica that restored the wrong round, or applied the tail out of order, serializes
  * differently from the publisher and is fenced on the next round.
  *
+ * <p>With {@code probe.resume} it derives its markers from the log, as an application must (spec A-10): each opening of
+ * the gate goes on from the number the last one sequenced carried, whichever process or replica sent it, and a marker
+ * that is not the next in line is logged as {@code OUT OF SEQUENCE}. The markers are then numbered from 1 whatever has
+ * been killed, so the count in the state is the number the last one carried.
+ *
  * <p>System properties, on top of {@link ClusterProbe}'s {@code probe.memberId} / {@code probe.aeronDir} /
  * {@code probe.ingressEndpoints}:
  * <pre>
@@ -33,6 +40,9 @@ import org.limitless.seqeron.util.Logger;
  *   probe.sourceId     — the application's sourceId; default 16
  *   probe.snapshotDir  — this replica's own snapshot directory; default {tmpdir}/seqeron-snapshots-app-{memberId}
  *   probe.intervalMs   — pause between markers while leading; default 100
+ *   probe.intervalMicros — the same in microseconds, in place of probe.intervalMs
+ *   probe.resume       — go on from the last marker sequenced; default false
+ *   probe.maxMarkers   — with probe.resume, log ALL SEQUENCED and submit no more at this many; default no limit
  *   probe.ipcConnectTimeoutMs — how long a session waits on its member's IPC ingress; the façade's default
  * </pre>
  */
@@ -47,8 +57,11 @@ public final class TestApplication implements Application.Listener, SnapshotList
     /** A gap between cluster heartbeats this long is logged when it ends; they arrive once a second. */
     private static final long HEARTBEAT_SILENCE_NS = TimeUnit.SECONDS.toNanos(3);
 
-    private final long intervalNs = TimeUnit.MILLISECONDS.toNanos(Long.getLong("probe.intervalMs", 100));
+    private final long intervalNs = TimeUnit.MICROSECONDS.toNanos(
+        Long.getLong("probe.intervalMicros", 1000 * Long.getLong("probe.intervalMs", 100)));
     private final int sourceId = Integer.getInteger("probe.sourceId", 16);
+    private final boolean resume = Boolean.getBoolean("probe.resume");
+    private final long maxMarkers = Long.getLong("probe.maxMarkers", Long.MAX_VALUE);
 
     private long sequencedMarkers;
     private long digest;
@@ -99,10 +112,14 @@ public final class TestApplication implements Application.Listener, SnapshotList
             while (running.get() && !fenced) {
                 int work = app.doWork();
                 final long now = System.nanoTime();
-                if (app.canPublish() && now >= nextMarkerNs) {
-                    final int length = marker.encodePayload(++markerSeqNo, ClusterProbe.NO_FILLER);
-                    app.publish(ClusterProbe.PROBE_PAYLOAD_ID, marker.payload(), 0, length);
-                    nextMarkerNs = now + intervalNs;
+                if (app.canPublish() && now >= nextMarkerNs && (!resume || markerSeqNo < maxMarkers)) {
+                    final int length = marker.encodePayload(markerSeqNo + 1, ClusterProbe.NO_FILLER);
+                    final boolean published = app.publish(ClusterProbe.PROBE_PAYLOAD_ID, marker.payload(), 0,
+                                                          length) == Publish.PUBLISHED;
+                    if (published || !resume) {
+                        markerSeqNo++;
+                        nextMarkerNs = now + intervalNs;
+                    }
                     work++;
                 }
                 idle.idle(work);
@@ -122,6 +139,10 @@ public final class TestApplication implements Application.Listener, SnapshotList
     @Override
     public void onLeadershipChanged(final boolean leading) {
         log(leading ? "now leading — submitting markers" : "not leading — silent");
+        if (leading && resume) {
+            markerSeqNo = sequencedMarkers;
+            log("resumes after marker %d", sequencedMarkers);
+        }
     }
 
     @Override
@@ -132,6 +153,15 @@ public final class TestApplication implements Application.Listener, SnapshotList
         }
         sequencedMarkers++;
         digest = digest * 31 + payload.clusterSeqNo();
+        if (resume) {
+            final long seqNo = payload.buffer().getLong(payload.bodyOffset(), ByteOrder.LITTLE_ENDIAN);
+            if (seqNo != sequencedMarkers) {
+                log("marker %d OUT OF SEQUENCE, %d expected", seqNo, sequencedMarkers);
+            }
+            if (sequencedMarkers == maxMarkers) {
+                log("ALL SEQUENCED: %d marker(s), digest %016x", sequencedMarkers, digest);
+            }
+        }
     }
 
     /** The one line the harness waits on before it may drive this replica. */

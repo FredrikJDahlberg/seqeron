@@ -19,6 +19,6 @@ public interface IngressTracker {
     /** Egress named a new leader, for this term. */
     void onNewLeader(long leadershipTermId);
 
-    /** Whether frames from an earlier term may still need resending ahead of any new one. */
+    /** Whether frames from an earlier term may still have to be settled ahead of any new one. */
     boolean isHolding();
 }

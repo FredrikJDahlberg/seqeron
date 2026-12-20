@@ -245,6 +245,40 @@ public class SnapshotTakerTest : IDisposable
         Assert.Equal(-1, StoreOf(1).LatestRound(1));
     }
 
+    [Fact(DisplayName =
+              "a publisher whose end an election lost places it again when its gate reopens, until it is sequenced")]
+    public void LostEndIsPlacedAgain()
+    {
+        SnapshotTaker taker = Participating();
+        Started(taker, 6, true);
+        Assert.Equal(1, taker.Submit(_frames));
+        taker.OnGateOpened();
+        Assert.Equal(1, taker.Submit(_frames));
+        Assert.Equal(_frames.Ends[0], _frames.Ends[1]);
+        var end = _frames.Ends[1];
+        Assert.True(taker.OnSnapshotEnd(6, end.RecordCount, end.Length, end.Crc32C));
+        taker.OnGateOpened();
+        Assert.Equal(0, taker.Submit(_frames)); // its end is on the queue
+    }
+
+    [Fact(DisplayName =
+              "a gate that opens makes no publisher of a replica that was none at the cut, or that lost the role")]
+    public void GateOpeningMakesNoPublisher()
+    {
+        SnapshotTaker follower = Participating();
+        Started(follower, 6, false);
+        follower.OnGateOpened();
+        Assert.Equal(0, follower.Submit(_frames));
+
+        SnapshotTaker deposed = Participating();
+        Started(deposed, 6, true);
+        deposed.Submit(_frames);
+        deposed.StopPublishing();
+        deposed.OnGateOpened();
+        Assert.Equal(0, deposed.Submit(_frames));
+        Assert.Single(_frames.Ends);
+    }
+
     [Fact(DisplayName = "a publisher that loses the role stops for good, with no end")]
     public void LostRoleStops()
     {

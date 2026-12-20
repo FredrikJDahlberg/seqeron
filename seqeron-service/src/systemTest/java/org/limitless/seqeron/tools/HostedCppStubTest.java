@@ -23,7 +23,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -43,7 +42,6 @@ class HostedCppStubTest {
     private static final Pattern PEAK_QUEUED = Pattern.compile("peakQueued (\\d+)");
     private static final Pattern OWN = Pattern.compile("own (\\d+)");
     private static final Pattern PUBLISHED = Pattern.compile("published (\\d+)");
-    private static final Pattern RETAINED = Pattern.compile("retained (\\d+)");
     private static final Pattern EPOCH_DROPS = Pattern.compile("epochDrops (\\d+)");
     private static final Pattern REPLIED = Pattern.compile("replied (\\d+)");
     private static final Pattern REPLIES = Pattern.compile("replies (\\d+)");
@@ -128,8 +126,7 @@ class HostedCppStubTest {
     /**
      * A gate edge: the hosted member leads, is flooded and is paused until deposed. The stub stops publishing at the
      * Gate that closes, and what the host held at the edge is dropped by its epoch, so what was sequenced is what was
-     * offered less what was dropped (H-3). The host reports each drop and the stub keeps the command to resend when
-     * the gate reopens, so the stub retains exactly what the host dropped (H-17); this node does not lead again.
+     * offered less what was dropped (H-3); this node does not lead again.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
@@ -155,9 +152,6 @@ class HostedCppStubTest {
         check("nothing was sequenced beyond what was placed (offered " + published + ", dropped " + drops
               + ", sequenced " + own + ")", own <= published - drops);
         check("none was sequenced out of order or twice", client.lines("OUT OF ORDER").isEmpty());
-        final long retained = number(client, "state: ", RETAINED);
-        check("the stub kept every command the host dropped (retained " + retained + ", dropped " + drops + ")",
-              retained == drops);
         check("the stub published nothing once the gate closed", number(client, "state: ", PUBLISHED) == published);
         System.out.println(host.lastLine("queue:"));
         System.out.println(client.lastLine("state: "));
@@ -436,14 +430,14 @@ class HostedCppStubTest {
     }
 
     /**
-     * H-17 end to end. A host on a gateway host is off the cluster, so its gate closes at a leadership change and
+     * A gate edge the client outlives. A host on a gateway host is off the cluster, so its gate closes at a leadership change and
      * opens again when it is caught up, whoever leads. The stub floods, the leader is paused until deposed, and the
-     * commands the host held at the edge are dropped by their epoch; the stub resends them once the gate reopens, so
-     * every marker is sequenced exactly once and in order, and the stub retains nothing at the end.
+     * commands the host held at the edge are dropped by their epoch and resent by nobody (A-10). The client derives what
+     * is missing from the log at each opening, so every marker is sequenced exactly once and in order all the same.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    void aCppStubResendsWhatTheHostDroppedAtAnEdge() {
+    void aCppClientSubmitsAgainWhatTheHostDroppedAtAnEdge() {
         final int gatewayHost = ClusterProcesses.MEMBERS;
         final ClusterProcesses.Child gateway =
             cluster.startGatewayHost("gateway-host", gatewayHost,
@@ -453,8 +447,8 @@ class HostedCppStubTest {
                                              "proxy.placePerCycle=2"),
                                      0, 1, 2);
         check("the host is ready", poll(() -> gateway.lastLine("host ready") != null));
-        client = probe("client", cluster.aeronDir(gatewayHost), "gw", SOURCE_ID, "--flood", "1", "--max-markers",
-                       "" + MARKERS);
+        client = probe("client", cluster.aeronDir(gatewayHost), "gw", SOURCE_ID, "--flood", "1", "--resume", "1",
+                       "--max-markers", "" + MARKERS);
         check("the gate opened off the cluster", poll(() -> client.lastLine("now leading") != null));
         check("the stub offered markers", poll(() -> number(client, "state: ", PUBLISHED) >= 2000));
         final ClusterProcesses.Child member = cluster.memberLog(leader);
@@ -467,10 +461,9 @@ class HostedCppStubTest {
         check("another member leads", poll(() -> cluster.awaitLeader() != leader));
         check("the host dropped commands queued at the edge", poll(() -> number(gateway, "queue:", EPOCH_DROPS) > 0));
         check("every marker was offered", poll(() -> number(client, "state: ", PUBLISHED) == MARKERS));
-        check("every marker was sequenced, the dropped ones after the gate reopened",
+        check("every marker was sequenced, the dropped ones submitted again after the gate reopened",
               poll(() -> number(client, "state: ", OWN) == MARKERS));
         check("none was sequenced out of order or twice", client.lines("OUT OF ORDER").isEmpty());
-        check("the stub retains nothing", poll(() -> number(client, "state: ", RETAINED) == 0));
         check("the host did not fence", gateway.lines("FENCED").isEmpty());
         System.out.println(gateway.lastLine("queue:"));
         System.out.println(client.lastLine("state: "));
@@ -478,16 +471,50 @@ class HostedCppStubTest {
     }
 
     /**
-     * A stub must not send again what it published before another replica took the application (A-10), as a direct
-     * façade does not. The stub floods on the leader, with a direct replica on each other member. The leader is paused
-     * until deposed, so the host drops what it had queued and the stub retains it; a direct replica binds the
-     * application and leads. Leadership then returns to the stub's member, and the stub publishes the rest.
-     *
-     * <p>Fails today: the stub resends what it retained first (H-17), whoever led in between. An application that
-     * derives its publishes from state has by then published them from the other replica. Runs only with
-     * {@code -PknownDuplicates}.
+     * A client killed mid-send, and then its host killed under the next one, lose what was in flight. Each successor
+     * rebuilds its state from the log and goes on after the last marker sequenced, so every marker is sequenced once and
+     * in order (A-10), including those the dead client had handed to its host.
      */
-    @EnabledIfSystemProperty(named = "seqeron.knownDuplicates", matches = "true")
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    void aKilledCppClientIsResumedFromTheLog() {
+        final int markers = 200_000;
+        final String[] arguments = {"--interval-us", "20", "--resume", "1", "--max-markers", "" + markers};
+        startHost("proxy.spin=true", "proxy.commandWindow=" + WINDOW);
+        startClient(arguments);
+        check("the stub offered markers", poll(() -> number(client, "state: ", OWN) > 0));
+        final long ownBefore = number(client, "state: ", OWN);
+        check("the first client was killed mid-send", client.isAlive() && ownBefore < markers);
+        client.kill();
+
+        check("the host lost its client", poll(() -> host.lastLine("CLIENT_LOST") != null));
+        startClient("client-2", arguments);
+        check("the second client went on", poll(() -> number(client, "state: ", OWN) > ownBefore));
+        final ClusterProcesses.Child second = client;
+        final long ownSecond = number(client, "state: ", OWN);
+        check("the host was killed mid-send", ownSecond < markers);
+        host.kill();
+        check("the second client exited for its lost host", poll(() -> !second.isAlive()));
+
+        startHost("host-2", new String[] {"proxy.spin=true", "proxy.commandWindow=" + WINDOW});
+        startClient("client-3", arguments);
+        check("every marker was sequenced", poll(() -> number(client, "state: ", OWN) == markers));
+        sleep(STATE_SETTLE_MS);
+        check("none was sequenced twice", number(client, "state: ", OWN) == markers);
+        check("the last one sequenced is the last offered", number(client, "state: ", PUBLISHED) == markers);
+        check("none was sequenced out of order", client.lines("OUT OF ORDER").isEmpty() &&
+                                                     second.lines("OUT OF ORDER").isEmpty());
+        System.out.println("killed after " + ownBefore + " and " + ownSecond + ": " + client.lastLine("state: "));
+        assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    /**
+     * A stub must not send again what it published before another replica took the application (A-10): an application
+     * that derives its publishes from state has by then published them from that replica. The stub floods on the leader,
+     * with a direct replica on each other member. The leader is paused until deposed, so the host drops what it had
+     * queued; a direct replica binds the application and leads. Leadership then returns to the stub's member, and the
+     * stub publishes the rest.
+     */
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
     void aCppStubResendsNothingOnceAnotherReplicaHasTakenTheApplication() {
@@ -579,19 +606,27 @@ class HostedCppStubTest {
     }
 
     private void startHost(final String... properties) {
+        startHost("host", properties);
+    }
+
+    private void startHost(final String name, final String[] properties) {
         final List<String> all = new ArrayList<>(List.of("proxy.sourceId=" + SOURCE_ID, "proxy.clientId=31",
                                                          "proxy.snapshotDir=" + baseDir.resolve("snap")));
         all.addAll(List.of(properties));
-        host = cluster.proxy("host", hostMember, all.toArray(new String[0]));
+        host = cluster.proxy(name, hostMember, all.toArray(new String[0]));
         host.awaitLine("host ready", Duration.ofSeconds(30));
     }
 
     private void startClient(final String... arguments) {
+        startClient("client", arguments);
+    }
+
+    private void startClient(final String name, final String[] arguments) {
         final List<String> command = new ArrayList<>(List.of(System.getProperty("seqeron.hostedProbe"), "--aeron-dir",
                                                              cluster.aeronDir(hostMember), "--source-id",
                                                              "" + SOURCE_ID));
         command.addAll(List.of(arguments));
-        client = cluster.nativeProcess("client", command.toArray(new String[0]));
+        client = cluster.nativeProcess(name, command.toArray(new String[0]));
     }
 
     /** The host's export of its client's lag in bytes, {@link ClusterProcesses#NO_VALUE} while it has none. */

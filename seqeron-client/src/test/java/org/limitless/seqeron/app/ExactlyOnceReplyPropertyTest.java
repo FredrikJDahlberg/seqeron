@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.LongStream;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,17 +22,20 @@ import org.limitless.seqeron.replayer.client.SequencedEvents;
 import org.limitless.seqeron.sbe.frame.ApplicationStartedDecoder;
 import org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder;
 import org.limitless.seqeron.sbe.frame.MessageHeaderDecoder;
+import org.limitless.seqeron.sbe.frame.UnsequencedHeaderDecoder;
 import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
 import org.limitless.seqeron.sequencer.client.IngressPublisher;
 import org.limitless.seqeron.sequencer.client.IngressSender;
 import org.limitless.seqeron.sequencer.client.PendingSends;
 
 /**
- * The leader's replica of an application answering requests across elections the same member wins again
- * (doc/records/plans/open-issues-plan.md, 2.3, case 1). It is wired as {@code Application} and {@code Session} wire
- * it: the queue first, then the resend, then, with the gate shut and nothing pending, an {@code ApplicationStarted}
+ * The leader's replica of an application answering requests, and publishing a notice of its own after every {@value
+ * #NOTICE_EVERY}th, across elections the same member wins again (doc/records/plans/open-issues-plan.md, 2.3). It is
+ * wired as {@code Application} and {@code Session} wire it: the queue first, then the drop of what is lost, then, with the gate shut and nothing pending, an {@code ApplicationStarted}
  * (S-10), then the gate, which opens once that start is on the queue, then a dispatch of the outstanding work while the
- * gate is open, each frame through an {@link IngressPublisher} tracked by {@link PendingSends}.
+ * gate is open, each frame through an {@link IngressPublisher} tracked by {@link PendingSends}. A notice answers no
+ * request: the application derives it from the log, and submits the next one its log lacks. Nothing is ever resent
+ * (A-10); what an election loses comes back from that state.
  *
  * <p>The model cluster keeps what its leader has appended across an election, since the same member wins, and
  * discards the ingress it had not read. A frame sent before the replica hears of the new term is placed and dropped,
@@ -41,7 +45,8 @@ import org.limitless.seqeron.sequencer.client.PendingSends;
  * <p>The second property also has the replica lose its place on the queue and recover it, which shuts the gate with no
  * election behind it: it stays bound throughout, so the gate must wait for what is in flight before it reopens.
  *
- * <p>Checked once the faults stop and everything has drained: every request has exactly one reply in the log.
+ * <p>Checked once the faults stop and everything has drained: every request has exactly one reply in the log, and the
+ * log holds every notice once, in order.
  */
 class ExactlyOnceReplyPropertyTest {
     private static final int STEPS = 5_000;
@@ -50,10 +55,12 @@ class ExactlyOnceReplyPropertyTest {
     private static final long SESSION = 1;
     private static final int SOURCE_ID = 2;
     private static final int PAYLOAD_ID = 6;
+    private static final int NOTICE_PAYLOAD_ID = 7;
+    private static final int NOTICE_EVERY = 5;
 
-    private enum Kind { REQUEST, REPLY, LEADER, START }
+    private enum Kind { REQUEST, REPLY, NOTICE, LEADER, START }
 
-    /** A request's key, a reply's request, a term, or the term an {@code ApplicationStarted} names. */
+    /** A request's key, a reply's request, a notice's number, a term, or the one an {@code ApplicationStarted} names. */
     private record Entry(Kind kind, long value) { }
 
     private final PendingSends pending = new PendingSends(64);
@@ -68,6 +75,7 @@ class ExactlyOnceReplyPropertyTest {
     private final ApplicationStartedEncoder startEncoder = new ApplicationStartedEncoder();
     private final ApplicationStartedDecoder startDecoder = new ApplicationStartedDecoder();
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
+    private final UnsequencedHeaderDecoder frameHeader = new UnsequencedHeaderDecoder();
     /** Sent and not yet read by the leader: an election discards it. */
     private final ArrayDeque<Entry> ingress = new ArrayDeque<>();
     /** In the leader's log and not yet committed: the same member winning again keeps it. */
@@ -89,6 +97,11 @@ class ExactlyOnceReplyPropertyTest {
     private long queueTerm = -1;
     private long nextRequest = 1;
     private int lost;
+    private int dropped;
+    private long requestsApplied;
+    private long noticesApplied;
+    /** The last notice submitted while the gate was open; back to what the log holds when it closes. */
+    private long noticesSent;
 
     /** The cluster as the replica's sender sees it. */
     private final class ModelSender implements IngressSender {
@@ -103,7 +116,9 @@ class ExactlyOnceReplyPropertyTest {
                                   MessageHeaderDecoder.SCHEMA_VERSION);
                 ingress.add(new Entry(Kind.START, startDecoder.leadershipTermId()));
             } else {
-                ingress.add(new Entry(Kind.REPLY, frame.getLong(FrameLayer.MIN_INGRESS_LENGTH)));
+                ingress.add(new Entry(frameHeader.wrap(frame, MessageHeaderDecoder.ENCODED_LENGTH).payloadId() == PAYLOAD_ID
+                                          ? Kind.REPLY : Kind.NOTICE,
+                                      frame.getLong(FrameLayer.MIN_INGRESS_LENGTH)));
             }
             return true;
         }
@@ -164,6 +179,7 @@ class ExactlyOnceReplyPropertyTest {
         assertTrue(isQuiet(), "did not drain once the faults stopped");
         assertFalse(pending.isFaulted());
         assertTrue(lost > 0, "the run lost nothing");
+        assertTrue(dropped > 0, "the run dropped nothing");
         final Map<Long, Integer> replies = new HashMap<>();
         for (final Entry entry : log) {
             if (entry.kind() == Kind.REPLY) {
@@ -174,6 +190,9 @@ class ExactlyOnceReplyPropertyTest {
             replies.entrySet().stream().filter(e -> e.getValue() > 1).map(Map.Entry::getKey).sorted().toList();
         assertEquals(List.of(), twice, "requests replied to more than once");
         assertEquals(nextRequest - 1, replies.size(), "every request has a reply");
+        assertEquals(LongStream.rangeClosed(1, (nextRequest - 1) / NOTICE_EVERY).boxed().toList(),
+                     log.stream().filter(e -> e.kind() == Kind.NOTICE).map(Entry::value).toList(),
+                     "every notice once, in order");
     }
 
     /** {@code Application.doWork} over {@code Session.doWork}, then the application's dispatch. */
@@ -185,7 +204,7 @@ class ExactlyOnceReplyPropertyTest {
             caughtUp |= applied == log.size();
         }
         gap = false;
-        pending.resendMissing(sender);
+        dropped += pending.dropMissing(sender);
         if (!gate.isOpen() && pending.size() == 0 && binding.shouldStart(caughtUp, SESSION, queueTerm)) {
             startEncoder.wrap(startBody, 0).applicationSourceId(SOURCE_ID).memberId(MEMBER).leadershipTermId(queueTerm);
             if (publisher.publishSystem(sender, SOURCE_ID, -1, SystemFrame.APPLICATION_STARTED, startBody,
@@ -193,11 +212,27 @@ class ExactlyOnceReplyPropertyTest {
                 binding.onStartSent(SESSION);
             }
         }
-        if (gate.update(binding.mayOpen(caughtUp, gate.isOpen(), pending.size() > 0, SESSION, queueTerm), MEMBER) == LeaderGate.Transition.CLOSED) {
+        if (gate.update(binding.mayOpen(caughtUp, gate.isOpen(), pending.size() > 0, SESSION, queueTerm), MEMBER) ==
+            LeaderGate.Transition.CLOSED) {
             work.onNotLeader();
+            noticesSent = 0;
         }
         if (gate.isOpen()) {
             work.dispatchUndispatched(this::reply);
+            publishNotices();
+        }
+    }
+
+    /** What the log lacks, past what is already on its way there. */
+    private void publishNotices() {
+        noticesSent = Math.max(noticesSent, noticesApplied);
+        while (noticesSent < requestsApplied / NOTICE_EVERY) {
+            replyBody.putLong(0, noticesSent + 1);
+            if (publisher.publishPayload(sender, SOURCE_ID, -1, NOTICE_PAYLOAD_ID, 1, replyBody, Long.BYTES) !=
+                Publish.PUBLISHED) {
+                return;
+            }
+            noticesSent++;
         }
     }
 
@@ -209,7 +244,15 @@ class ExactlyOnceReplyPropertyTest {
 
     private void apply(final Entry entry) {
         switch (entry.kind()) {
-        case REQUEST -> work.onRequest(entry.value())[0] = entry.value();
+        case REQUEST -> {
+            work.onRequest(entry.value())[0] = entry.value();
+            requestsApplied++;
+        }
+        case NOTICE -> {
+            queueBody.putLong(0, entry.value());
+            pending.onSequenced(SequencedEvents.of(SESSION, false, NOTICE_PAYLOAD_ID, queueBody, 0, Long.BYTES));
+            noticesApplied++;
+        }
         case REPLY -> {
             queueBody.putLong(0, entry.value());
             pending.onSequenced(SequencedEvents.of(SESSION, false, PAYLOAD_ID, queueBody, 0, Long.BYTES));
@@ -279,6 +322,6 @@ class ExactlyOnceReplyPropertyTest {
 
     private boolean isQuiet() {
         return ingress.isEmpty() && appended.isEmpty() && applied == log.size() && pending.size() == 0 &&
-            work.size() == 0;
+            work.size() == 0 && noticesApplied == requestsApplied / NOTICE_EVERY;
     }
 }

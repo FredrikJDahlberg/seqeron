@@ -70,10 +70,6 @@ testing {
                     dependsOn tasks.named('compileTestJava')
                     systemProperty 'seqeron.snapshotTopology',
                                    file('src/test/resources/topology-test-snapshot.xml').absolutePath
-                    // -PknownDuplicates runs the tests of open-issues-plan 2.3 that fail until their fixes land.
-                    if (project.hasProperty('knownDuplicates')) {
-                        systemProperty 'seqeron.knownDuplicates', 'true'
-                    }
                     // The C++ stub's probe (hosted_probe), built by CMake; HostedCppStubTest is skipped without it.
                     if (System.getenv('HOSTED_PROBE')) {
                         systemProperty 'seqeron.hostedProbe', System.getenv('HOSTED_PROBE')

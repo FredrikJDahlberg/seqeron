@@ -482,6 +482,65 @@ class PendingSendsTest {
         assertEquals(0, pending.size());
     }
 
+    @Test
+    @DisplayName("dropMissing forgets what a leader change lost, sends nothing, and keeps a frame of the new term")
+    void droppedAtALeadershipChange() {
+        final FakeSender sender = new FakeSender(2);
+        send(OWN, 1, 1);
+        send(OWN, 1, 2);
+        send(OWN, 2, 3);
+        pending.onLeadershipChanged(2);
+        assertEquals(2, pending.dropMissing(sender));
+        assertEquals(List.of(), sender.sent);
+        assertEquals(2, pending.settled());
+        assertEquals(1, pending.size(), "the frame of the new term may still arrive");
+        assertFalse(pending.isHolding());
+        arrive(OWN, 3);
+        assertEquals(0, pending.size());
+        assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("dropMissing leaves an unsettled frame pending: nothing is dropped before its boundary is on the queue")
+    void notDroppedBeforeTheBoundary() {
+        final FakeSender sender = new FakeSender(2);
+        send(OWN, 1, 1);
+        pending.onNewLeader(2);
+        assertEquals(0, pending.dropMissing(sender));
+        assertTrue(pending.isHolding());
+        arrive(OWN, 1);
+        assertEquals(0, pending.size());
+        assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("dropMissing waits for the sender to have the new term, holding ingress until then")
+    void notDroppedBeforeTheNewLeader() {
+        final FakeSender sender = new FakeSender(1);
+        send(OWN, 1, 1);
+        pending.onLeadershipChanged(2);
+        assertEquals(0, pending.dropMissing(sender));
+        assertTrue(pending.isHolding());
+        sender.term = 2;
+        assertEquals(1, pending.dropMissing(sender));
+        assertFalse(pending.isHolding());
+    }
+
+    @Test
+    @DisplayName("dropMissing forgets what a closed session lost once another replaces it, its ApplicationStarted uncounted")
+    void droppedWithAClosedSession() {
+        final FakeSender sender = new FakeSender(1);
+        trackApplicationStarted(OWN, 1);
+        send(OWN, 1, 1);
+        sessionClosed(OWN);
+        assertEquals(0, pending.dropMissing(sender), "the sender still holds the closed session");
+        assertEquals(2, pending.size());
+        sender.session = OWN + 1;
+        assertEquals(1, pending.dropMissing(sender));
+        assertEquals(0, pending.size());
+        assertEquals(List.of(), sender.sent);
+    }
+
     private void trackApplicationStarted(final long session, final long term) {
         final UnsafeBuffer started = new UnsafeBuffer(new byte[ApplicationStartedEncoder.BLOCK_LENGTH]);
         pending.track(frame,

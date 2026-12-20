@@ -83,6 +83,11 @@ internal sealed class Session : IDisposable
         /// <summary>Whether this instance acts for its producer right now: a stall fences only one that
         /// does.</summary>
         bool IsActing();
+
+        /// <summary>Whether frames an election or a closed session lost are resent (A-5). An instance that derives what
+        /// it sends from the log says no: they are dropped, and it sends again what its state then lacks
+        /// (A-10).</summary>
+        bool ResendsLost { get; }
     }
 
     private readonly IDispatch _dispatch;
@@ -267,8 +272,19 @@ internal sealed class Session : IDisposable
         }
         work += _sender.PollEgress();
         _sender.KeepAlive();
-        work += _pending.ResendMissing(_sender);
+        work += _dispatch.ResendsLost ? _pending.ResendMissing(_sender) : DropMissing();
         return work;
+    }
+
+    private int DropMissing()
+    {
+        int dropped = _pending.DropMissing(_sender);
+        if (dropped > 0)
+        {
+            Logger.Info(Logger.CoreComponent.Cluster, null,
+                        "{0} unconfirmed frames are not resent: an election or a closed session lost them", dropped);
+        }
+        return dropped;
     }
 
     /// <summary>Declined until the groups are resolved, since nothing may be published before (A-9).</summary>

@@ -15,11 +15,12 @@ public interface IApplicationListener
     /// <summary>
     /// The leader gate crossed an edge: true when this replica may do leader-only work — caught up, and its own node
     /// leads, or off the cluster caught up alone — false when it may not. <b>Every leadership change closes an open
-    /// gate</b>, so false is where <see cref="OutstandingWork{TWork}.OnNotLeader"/> belongs: a reply this node
-    /// submitted during the election may have gone with it, and the next opening dispatches it again. That opening
-    /// waits until this replica's <c>ApplicationStarted</c> is on the queue, behind everything the application's
-    /// earlier sessions had sequenced, so a reply that did land is never dispatched again. False also comes before
-    /// <see cref="OnFenced"/> when this replica fences with its gate open.
+    /// gate</b>, so false is where <see cref="OutstandingWork{TWork}.OnNotLeader"/> belongs: anything this
+    /// node submitted and has not seen on its queue may have gone with the election, is not resent, and is for the next
+    /// opening to submit again. That opening waits until this replica's <c>ApplicationStarted</c> is on the queue,
+    /// behind everything the application's earlier sessions had sequenced, so what did land has been through
+    /// <see cref="OnSequenced"/> by then and is never submitted twice. False also comes before <see cref="OnFenced"/>
+    /// when this replica fences with its gate open.
     /// </summary>
     void OnLeadershipChanged(bool leading);
 

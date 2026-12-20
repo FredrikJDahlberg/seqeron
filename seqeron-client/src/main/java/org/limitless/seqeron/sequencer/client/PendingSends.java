@@ -12,7 +12,7 @@ import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
 
 /**
  * A producer's ingress frames that its own queue has not yet shown, which of them a leader change or a closed
- * session lost, and their resend ahead of anything new.
+ * session lost, and what becomes of those: their resend ahead of anything new, or their drop.
  *
  * <p><b>Why a count is enough.</b> A leader drops ingress stamped with any term but its own, and every
  * election discards the ingress the old leader had not read. So a frame stamped term T is either on the queue
@@ -37,6 +37,10 @@ import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
  * has shown closed. Given to an {@code IngressPublisher}, this is tracked and gated on without the producer handling a
  * frame.
  *
+ * <p><b>Or dropped.</b> A producer that derives what it sends from the log, as a replica of an {@code Application} does,
+ * calls {@link #dropMissing} instead: whoever leads next works out from the log what is still to be sent, so a resend
+ * could only duplicate it. Only a missing frame is dropped. One sent in the new term may still arrive, and is waited for.
+ *
  * <p><b>Own frames are matched by session, not {@code sourceId}</b>: a gateway pair shares its
  * {@code sourceId}, and cluster session ids are never reused. Each frame records the session it went out
  * on, so a replacement session still matches its earlier frames. An own frame must equal the oldest pending
@@ -45,8 +49,8 @@ import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
  * too: an untracked send breaks the count.
  *
  * <p>Limits: it lasts only as long as the process, so a promoted standby starts with nothing pending; it
- * needs the producer to follow its own queue, and to call {@link #resendMissing} every duty cycle, which is how
- * it learns the sender's session; loss with neither a leader change nor a session close (an ingress image
+ * needs the producer to follow its own queue, and to call {@link #resendMissing} or {@link #dropMissing} every duty
+ * cycle, which is how it learns the sender's session; loss with neither a leader change nor a session close (an ingress image
  * that drops and rejoins within the session timeout) has no boundary and is not detected here: {@link #settled()}
  * lets the producer time it, and close its session to make one, as the façades do. The C# twin is
  * {@code Sequencer/Client/PendingSends.cs}; keep the two in step.
@@ -153,16 +157,13 @@ public final class PendingSends implements IngressTracker {
      * @return how many were resent
      */
     public int resendMissing(final IngressSender sender) {
-        liveSessionId = sender.clusterSessionId();
-        if (sender.leadershipTermId() < closedTermId || liveSessionId == closedSessionId) {
-            return 0; // the sender has no NewLeader, or no replacement session, yet: the leader would drop them again
+        if (!followsBoundary(sender)) {
+            return 0; // the leader would drop them again
         }
         int resent = 0;
         while (size > 0 && isMissing(head)) {
             if (isApplicationStarted(head)) {
-                head = slot(1);
-                size--;
-                settled++;
+                dropHead();
                 continue;
             }
             resendView.wrap(frames, head * SLOT_LENGTH, lengths[head]);
@@ -173,6 +174,24 @@ public final class PendingSends implements IngressTracker {
             resent++;
         }
         return resent;
+    }
+
+    /**
+     * Forgets the missing frames, for a producer whose state says what is still to be sent. Call it every duty cycle in
+     * place of {@link #resendMissing}; like it, it waits until the sender has the new term or session, so ingress holds
+     * until then.
+     * @return how many were dropped, an {@code ApplicationStarted} not counted
+     */
+    public int dropMissing(final IngressSender sender) {
+        if (!followsBoundary(sender)) {
+            return 0;
+        }
+        int dropped = 0;
+        while (size > 0 && isMissing(head)) {
+            dropped += isApplicationStarted(head) ? 0 : 1;
+            dropHead();
+        }
+        return dropped;
     }
 
     /** Every frame off the queue, in order. Only this producer's own frames and sessions change anything. */
@@ -231,7 +250,7 @@ public final class PendingSends implements IngressTracker {
     }
 
     /**
-     * How many frames have been seen on the queue or resent, ever: it moves whenever the pending frames make progress,
+     * How many frames have been seen on the queue, resent or dropped, ever: it moves whenever the pending frames make progress,
      * and stands still while the oldest waits.
      */
     public long settled() {
@@ -241,6 +260,18 @@ public final class PendingSends implements IngressTracker {
     /** Latched: the count can no longer be trusted, so fence the producer. */
     public boolean isFaulted() {
         return faulted;
+    }
+
+    /** Whether the sender has the {@code NewLeader}, or the replacement session, that what is missing waits for. */
+    private boolean followsBoundary(final IngressSender sender) {
+        liveSessionId = sender.clusterSessionId();
+        return sender.leadershipTermId() >= closedTermId && liveSessionId != closedSessionId;
+    }
+
+    private void dropHead() {
+        head = slot(1);
+        size--;
+        settled++;
     }
 
     private int slot(final int index) {

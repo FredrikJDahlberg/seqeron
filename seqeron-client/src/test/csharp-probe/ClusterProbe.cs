@@ -6,6 +6,7 @@ using Adaptive.Aeron.Exceptions;
 using Adaptive.Aeron.LogBuffer;
 using Adaptive.Agrona;
 using Adaptive.Agrona.Concurrent;
+using Org.Limitless.Seqeron.App;
 using Org.Limitless.Seqeron.Protocol;
 using Org.Limitless.Seqeron.Replayer.Client;
 using Org.Limitless.Seqeron.Sequencer.Client;
@@ -17,7 +18,7 @@ namespace Org.Limitless.Seqeron.Tools;
 
 /// <summary>
 /// The C# client tier against a live cluster: the twin of <c>tools/ClusterProbe</c>'s <c>confirm</c> and
-/// <c>follow</c> modes, speaking the same <c>ProbeMarker</c> (payloadId 5, sourceId 8) and printing the same
+/// <c>follow</c> modes, and of <c>TestApplication</c> with <c>probe.resume</c>, speaking the same <c>ProbeMarker</c> (payloadId 5, sourceId 8) and printing the same
 /// verdict lines, so <c>csharp-client-test.sh</c> judges it as <c>FailoverProcessTest</c> judges the Java one.
 /// <list type="bullet">
 /// <item><c>confirm</c>: catches up on the co-located queue, then streams <c>--count</c> markers through an
@@ -27,8 +28,12 @@ namespace Org.Limitless.Seqeron.Tools;
 /// <item><c>follow</c>: cold-starts a <see cref="ReplayerStreamReceiver"/>, follows the queue live for
 /// <c>--live-seconds</c> after catching up, and exits 0 iff it dispatched every frame from <c>groupSeqNo</c> 1 with
 /// no gap.</item>
+/// <item><c>application</c>: one replica of the <see cref="Application"/> <c>--source-id</c> names, which publishes
+/// markers 1 to <c>--count</c> while it leads. It derives them from the log (spec A-10): each opening of its gate goes on
+/// after the last one sequenced, whichever process or replica sent that. It exits 0 iff its queue showed 1..count
+/// exactly once, in order.</item>
 /// </list>
-/// Both read the queue of <c>--group</c>, or else the default queue (spec §3.1), and address their frames to it.
+/// The first two read the queue of <c>--group</c>, or else the default queue (spec §3.1), and address their frames to it.
 /// <c>ProbeMarker</c> is encoded by hand: sbe-probe.xml (schema 214) generates no C# codecs.
 /// </summary>
 public static class ClusterProbe
@@ -70,6 +75,8 @@ public static class ClusterProbe
                     return Confirm(options);
                 case "follow":
                     return Follow(options);
+                case "application":
+                    return new ResumingApplication(options).Run();
                 default:
                     return Usage();
             }
@@ -324,10 +331,11 @@ public static class ClusterProbe
 
     private static int Usage()
     {
-        Console.Error.WriteLine("usage: Seqeron.ClusterProbe confirm|follow --member <id> --client-id <id> " +
+        Console.Error.WriteLine("usage: Seqeron.ClusterProbe confirm|follow|application --member <id> --client-id <id> " +
                                 "[--aeron-dir <dir>] [--group <id>]\n" +
                                 "         confirm: [--count <n>] [--pacing-micros <us>] [--untracked] [--colocated]\n" +
-                                "         follow:  [--live-seconds <s>]");
+                                "         follow:  [--live-seconds <s>]\n" +
+                                "         application: --source-id <id> [--count <n>] [--pacing-micros <us>]");
         return 1;
     }
 
@@ -349,6 +357,100 @@ public static class ClusterProbe
         {
             _payload.PutLong(MessageHeaderLength, seqNo);
             return _payload;
+        }
+    }
+
+    // One replica of an application whose only state is the last marker sequenced under its sourceId.
+    private sealed class ResumingApplication : IApplicationListener
+    {
+        private readonly Options _options;
+        private readonly int _sourceId;
+        private readonly int _count;
+        private long _sequenced;
+        private long _outOfSequence;
+        private long _next;
+        private bool _fenced;
+
+        public ResumingApplication(Options options)
+        {
+            _options = options;
+            _sourceId = options.Int("source-id", 0);
+            _count = options.Int("count", 1000);
+        }
+
+        public int Run()
+        {
+            long pacingMicros = _options.Int("pacing-micros", 0);
+            var marker = new ProbeMarker();
+            var idle = new YieldingIdleStrategy();
+            long nextSendTicks = 0;
+            using Aeron aeron = Connect(_options);
+            using var app = new Application(new ApplicationOptions {
+                SourceId = _sourceId, ClientId = _options.ClientId, MemberId = _options.MemberId,
+                EgressChannel = EgressChannel(_options), Listener = this
+            });
+            app.Start(aeron);
+            while (_sequenced < _count && !_fenced)
+            {
+                int work = app.DoWork();
+                long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (app.CanPublish && _next <= _count && nowTicks >= nextSendTicks &&
+                    app.Publish(ProbePayloadId, marker.Encode(_next), 0, ProbeMarkerLength) == Publish.Published)
+                {
+                    _next++;
+                    nextSendTicks = nowTicks + System.Diagnostics.Stopwatch.Frequency * pacingMicros / 1_000_000;
+                    work++;
+                }
+                idle.Idle(work);
+            }
+            bool exact = !_fenced && _outOfSequence == 0;
+            Log("application: {0} — queue showed {1} of {2}, {3} out of sequence", exact ? "EXACT" : "NOT EXACT",
+                _sequenced, _count, _outOfSequence);
+            return exact ? 0 : 1;
+        }
+
+        public void OnLeadershipChanged(bool leading)
+        {
+            if (leading)
+            {
+                _next = _sequenced + 1;
+                Log("application: leading, resumes after {0}", _sequenced);
+            }
+            else
+            {
+                Log("application: not leading, {0} sequenced", _sequenced);
+            }
+        }
+
+        public void OnSequenced(Payload payload)
+        {
+            if (payload.SourceId != _sourceId || payload.PayloadId != ProbePayloadId ||
+                payload.TemplateId != ProbeMarkerTemplateId)
+            {
+                return;
+            }
+            long seqNo = payload.Buffer.GetLong(payload.BodyOffset, ByteOrder.LittleEndian);
+            if (seqNo != ++_sequenced)
+            {
+                _outOfSequence++;
+                Log("application: marker {0} out of sequence, {1} expected", seqNo, _sequenced);
+            }
+        }
+
+        public void OnCaughtUp(long clusterSeqNo)
+        {
+            Log("application: caught up at {0}, {1} sequenced", clusterSeqNo, _sequenced);
+        }
+
+        public void OnFenced(ClusterError fence, string detail)
+        {
+            Log("application: FENCED {0} — {1}", fence, detail);
+            _fenced = true;
+        }
+
+        private void Log(string format, params object[] args)
+        {
+            Logger.Info(Logger.CoreComponent.ClusterProbe, _options.MemberId, format, args);
         }
     }
 

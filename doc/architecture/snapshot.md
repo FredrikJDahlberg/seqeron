@@ -144,8 +144,9 @@ hot-standby instances of a gateway pair — handles `SnapshotStarted` the same w
 3. **Lose the role, lose the end.** A publisher that loses the role before its end is placed does not place
    it: for an `Application`, a `LeadershipChanged` naming another member; for a `Gateway`, a
    `GatewayActive` naming another instance. Its source then has no end for the round. A `LeadershipChanged`
-   naming the same member closes the gate only until the replica is caught up again; it then submits, after
-   `PendingSends` has resent what the election lost (spec A-5).
+   naming the same member closes the gate only until the replica is bound again (spec A-10). A `Gateway`'s
+   `PendingSends` has then resent an end the election lost (spec A-5); an `Application` resends nothing, so it
+   places the end again if its queue has not shown it.
 4. **Compare.** On its source's `SnapshotEnd` for the round, every instance that serialized the round
    compares `recordCount`, `length` and `crc32c` with its own (§8). On a match the round's file is
    confirmed (§5). On the next `SnapshotStarted`, a publisher that has not yet placed the previous round's end

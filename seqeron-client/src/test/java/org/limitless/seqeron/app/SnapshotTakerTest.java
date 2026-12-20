@@ -274,6 +274,38 @@ class SnapshotTakerTest {
     }
 
     @Test
+    @DisplayName("a publisher whose end an election lost places it again when its gate reopens, until it is sequenced")
+    void lostEndIsPlacedAgain() {
+        final SnapshotTaker taker = participating();
+        started(taker, 6, true);
+        assertEquals(1, taker.submit(frames));
+        taker.onGateOpened();
+        assertEquals(1, taker.submit(frames));
+        assertArrayEquals(frames.ends.get(0), frames.ends.get(1));
+        final long[] end = frames.ends.get(1);
+        assertTrue(taker.onSnapshotEnd(6, (int)end[1], end[2], end[3]));
+        taker.onGateOpened();
+        assertEquals(0, taker.submit(frames), "its end is on the queue");
+    }
+
+    @Test
+    @DisplayName("a gate that opens makes no publisher of a replica that was none at the cut, or that lost the role")
+    void gateOpeningMakesNoPublisher() {
+        final SnapshotTaker follower = participating();
+        started(follower, 6, false);
+        follower.onGateOpened();
+        assertEquals(0, follower.submit(frames));
+
+        final SnapshotTaker deposed = participating();
+        started(deposed, 6, true);
+        deposed.submit(frames);
+        deposed.stopPublishing();
+        deposed.onGateOpened();
+        assertEquals(0, deposed.submit(frames));
+        assertEquals(1, frames.ends.size());
+    }
+
+    @Test
     @DisplayName("a publisher that loses the role stops for good, with no end")
     void lostRoleStops() {
         final SnapshotTaker taker = participating();

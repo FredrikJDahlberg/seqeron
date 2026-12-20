@@ -117,7 +117,8 @@ public sealed class SnapshotApp : IApplicationListener, ISnapshotListener
     }
 
     // A command, not a state change: the randomness is the leader's alone, and the replicas see only the payload.
-    // Whether it overdraws is decided when it is applied, not here. A declined one is not retried.
+    // Whether it overdraws is decided when it is applied, not here. A declined one is not retried, nor one an election
+    // loses: nothing in the state calls for it. A transfer that must not be lost would come from a Gateway.
     private void SubmitTransfer()
     {
         int from = _random.Next(Accounts);

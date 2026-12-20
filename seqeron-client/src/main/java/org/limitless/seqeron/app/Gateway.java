@@ -599,6 +599,12 @@ public final class Gateway implements AutoCloseable {
             return !lifecycle.isAnnounced();
         }
 
+        /** What a gateway sends comes from its connections, not from the log: only it can send that again. */
+        @Override
+        public boolean resendsLost() {
+            return true;
+        }
+
         /** The designated instance: a standby serves no one. */
         @Override
         public boolean isActing() {

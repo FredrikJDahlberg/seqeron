@@ -14,8 +14,8 @@
 // With --flood-ms the schedule is dropped: markers are offered as fast as the stub takes them for F ms, or until N,
 // and the run ends once every one offered is sequenced, or T ms (default 20000) after the last sequenced. It prints
 // FLOODING when it starts, then a line of the offered, sequenced and lost markers, any duplicated or out of order, and
-// the gate's last edge: how long the gate was shut, and how long after it reopened the last marker offered before it
-// shut was sequenced.
+// how long the gate was shut at its last edge. What an edge loses is not resent (A-10), and the bench, unlike an
+// application, does not submit it again.
 
 #include <algorithm>
 #include <atomic>
@@ -155,10 +155,6 @@ struct Run
             lastNs = now;
             outOfOrder += index < highest ? 1 : 0;
             highest = std::max(highest, index);
-            if (recoveredNs == 0 && reopenedNs > closedNs && index + 1 >= sentAtClose)
-            {
-                recoveredNs = now;
-            }
         }
     }
 
@@ -178,8 +174,6 @@ struct Run
         {
             edges++;
             closedNs = now;
-            sentAtClose = sent;
-            recoveredNs = 0;
         }
         else if (edges > 0)
         {
@@ -203,8 +197,6 @@ struct Run
     std::int64_t edges = 0;
     std::int64_t closedNs = 0;
     std::int64_t reopenedNs = 0;
-    std::int64_t sentAtClose = 0;
-    std::int64_t recoveredNs = 0;
     std::int64_t declinesAtWarm = 0;
     std::int64_t windowDeclinesAtWarm = 0;
     std::vector<std::int64_t> latency;
@@ -335,12 +327,11 @@ void reportFlood(const Run& run, const std::size_t payload, const std::int64_t w
     const bool edged = run.edges > 0 && run.reopenedNs > run.closedNs;
     const auto ms = [](const std::int64_t ns) { return static_cast<double>(ns) / 1'000'000.0; };
     std::printf("arm=hosted-edge payload=%zu offered=%lld sequenced=%lld lost=%lld duplicates=%lld out_of_order=%lld "
-                "window_declines=%lld edges=%lld gate_shut_ms=%.1f recover_ms=%.1f\n",
+                "window_declines=%lld edges=%lld gate_shut_ms=%.1f\n",
                 payload, static_cast<long long>(run.sent), static_cast<long long>(run.seen),
                 static_cast<long long>(run.sent - run.seen), static_cast<long long>(run.duplicates),
                 static_cast<long long>(run.outOfOrder), static_cast<long long>(windowDeclines),
-                static_cast<long long>(run.edges), edged ? ms(run.reopenedNs - run.closedNs) : -1.0,
-                edged && run.recoveredNs > 0 ? ms(run.recoveredNs - run.reopenedNs) : -1.0);
+                static_cast<long long>(run.edges), edged ? ms(run.reopenedNs - run.closedNs) : -1.0);
     std::fflush(stdout);
 }
 
@@ -429,7 +420,6 @@ int hostedRun(const Options& options)
         idle.idle(work);
     }
     const std::int64_t windowDeclines = application.windowDeclines();
-    const std::size_t retained = application.retainedCount();
     application.close();
     if (!listener.fault.empty())
     {
@@ -458,7 +448,6 @@ int hostedRun(const Options& options)
     {
         report(run, rate, payload, warm, windowDeclines, allocations);
     }
-    std::printf("retained=%zu\n", retained);
     return 0;
 }
 
