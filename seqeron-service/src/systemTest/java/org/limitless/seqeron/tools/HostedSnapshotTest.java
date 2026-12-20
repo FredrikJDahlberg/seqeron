@@ -225,7 +225,9 @@ class HostedSnapshotTest {
      * The hosted pair is a follower. The leader is paused until the other two members elect, and again, until the
      * hosted member wins (no member is killed or restarted); then its own member is paused to depose it. At each
      * change the gate epoch must rise, a command under the previous epoch must be dropped by the host and never
-     * sequenced, and everything the client offered must be sequenced exactly once or counted as dropped.
+     * sequenced, and everything the client offered must be sequenced exactly once or counted as dropped. The frames a
+     * deposed leader's façade holds unconfirmed are counted too: it drops what the election lost, and the rest when the
+     * next leader's replica binds the application (S-10, A-10), and this client derives no marker from the log.
      */
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
@@ -280,10 +282,10 @@ class HostedSnapshotTest {
         check("the client publishes nothing as a follower", lastNumber(client, "state: ", PUBLISHED) == published);
         check("it follows the new leader's markers", poll(() -> stateMarkers(client) >= markersBefore + 20));
         check("the stale marker was still never sequenced", client.lines("STALE MARKER SEQUENCED").isEmpty());
-        check("every marker the client offered was sequenced exactly once, or dropped by the host: published - " +
-              "epoch drops (the stale one apart) = sequenced", poll(() -> {
-                  return lastNumber(client, "state: ", PUBLISHED) - (lastNumber(host, "queue:", EPOCH_DROPS) - 1) ==
-                         lastNumber(client, "state: ", OWN);
+        check("every marker the client offered was sequenced exactly once, dropped by the host, or discarded by its " +
+              "façade at S-10: published - epoch drops (the stale one apart) - discarded = sequenced", poll(() -> {
+                  return lastNumber(client, "state: ", PUBLISHED) - (lastNumber(host, "queue:", EPOCH_DROPS) - 1)
+                         - discardedUnconfirmed(host) == lastNumber(client, "state: ", OWN);
               }));
         System.out.println(client.lastLine("state: "));
         check("none was sequenced out of order or twice", client.lines("OWN MARKER OUT OF ORDER").isEmpty());
@@ -419,6 +421,93 @@ class HostedSnapshotTest {
         assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
     }
 
+    /**
+     * A hosted publisher floods markers on the leader, and the leader is killed in the middle of it, the pair with it.
+     * The pair restarts on the member elected next and floods more. Open-issues plan 2.3's done-when, for a hosted
+     * producer: a frame is on the queue once or, if its producer died holding it unsent, not at all, and the restarted
+     * producer loses none. The new host's façade sends an {@code ApplicationStarted} before it acts (A-10), so nothing
+     * the dead one placed is sent again, and its confirmed ingress (A-4, A-5) carries the second run's markers.
+     */
+    @Test
+    @Timeout(value = 400, unit = TimeUnit.SECONDS)
+    void aHostedPublisherKeepsEachMarkerOnceAcrossAHostAndLeaderKill() throws Exception {
+        assumeFalse(CPP, "the marker base is the Java client's");
+        cluster.loadTopology(Path.of(System.getProperty("seqeron.snapshotTopology")).resolveSibling("topology-test-hosted.xml"));
+        hostedMember = cluster.awaitLeader();
+
+        // 1. The pair on the leader floods, and the leader is killed in the middle of it.
+        final int firstLeader = hostedMember;
+        startHost();
+        // A marker a millisecond, with a limit it will not reach: the kill finds frames in flight, and the log stays
+        // small enough that the restarted host, on another member, replays it whole.
+        startClientNoWait("probe.intervalMs=1", "client.maxMarkers=100000");
+        check("the client is publishing", poll(() -> lastNumber(client, "state: ", PUBLISHED) >= 300));
+        cluster.kill(firstLeader);
+        check("the client is gone with its member", client.awaitDead(Duration.ofSeconds(30)));
+        check("so is the host", host.awaitDead(Duration.ofSeconds(30)));
+
+        // 2. The pair restarts on the next leader and floods more.
+        hostedMember = cluster.awaitLeader();
+        check("another member leads", hostedMember != firstLeader);
+        startHost();
+        startClientNoWait("client.flood=true", "client.markerBase=" + SECOND_RUN_BASE,
+                          "client.maxMarkers=" + RUN_MARKERS);
+        check("every marker of the second run was offered",
+              poll(() -> lastNumber(client, "state: ", PUBLISHED) == RUN_MARKERS, 120));
+        check("every marker of the second run was sequenced",
+              poll(() -> lastNumber(client, "state: ", NEW) >= RUN_MARKERS, 120));
+        sleep(3000);
+        check("and none more than once (" + client.lastLine("state: ") + ")",
+              lastNumber(client, "state: ", NEW) == RUN_MARKERS);
+        check("none was sequenced out of order or twice", client.lines("OWN MARKER OUT OF ORDER").isEmpty());
+        check("no instance fenced", noFence());
+        assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+
+        // 3. The log, from the member the second run was on, which has not stopped: each marker of either run appears
+        // at most once, and each of the second run's exactly once.
+        final ClusterProcesses.Child shutdown = cluster.clusterctl("shutdown", cluster.awaitLeader(), "shutdown");
+        shutdown.awaitExit(Duration.ofSeconds(60));
+        for (int m = 0; m < ClusterProcesses.MEMBERS; m++) {
+            cluster.memberLog(m).awaitDead(Duration.ofSeconds(30));
+        }
+        final ClusterProcesses.Child printer = cluster.logPrinter("printer", baseDir.resolve("archive-" + hostedMember)
+                                                                                  .toString(), "--queue", "1",
+                                                                  "--oneline");
+        printer.awaitExit(Duration.ofSeconds(120));
+        final java.util.Map<Long, Integer> seen = new java.util.HashMap<>();
+        for (final String line : Files.readAllLines(printer.log())) {
+            if (!line.contains("ProbeMarker")) {
+                continue;
+            }
+            final Matcher matcher = SEQ_NO.matcher(line);
+            if (matcher.find()) {
+                final long seqNo = Long.parseLong(matcher.group(1));
+                if ((seqNo & OWN_TAG) != 0) {
+                    seen.merge(seqNo & (OWN_TAG - 1), 1, Integer::sum);
+                }
+            }
+        }
+        check("the log holds markers of this client (" + seen.size() + ")", seen.size() >= RUN_MARKERS);
+        final List<Long> twice = seen.entrySet().stream().filter(entry -> entry.getValue() > 1).map(java.util.Map.Entry::getKey)
+                                     .limit(5).toList();
+        check("no marker is on the queue twice (first few: " + twice + ")", twice.isEmpty());
+        final long firstRun = seen.keySet().stream().filter(n -> n < SECOND_RUN_BASE).count();
+        final long firstRunLast = seen.keySet().stream().filter(n -> n < SECOND_RUN_BASE).mapToLong(n -> n).max().orElse(0);
+        check("the first run, killed with frames in flight, left " + firstRun + " markers, and no hole before its last ("
+              + firstRunLast + "): only its newest can be lost", firstRun == firstRunLast && firstRun > 0);
+        long missing = 0;
+        for (long n = SECOND_RUN_BASE + 1; n <= SECOND_RUN_BASE + RUN_MARKERS; n++) {
+            missing += seen.containsKey(n) ? 0 : 1;
+        }
+        check("the second run's markers are all on the queue (" + missing + " missing)", missing == 0);
+        assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    private static final long RUN_MARKERS = 3000;
+    private static final long SECOND_RUN_BASE = 1_000_000;
+    private static final long OWN_TAG = 1L << 40;
+    private static final Pattern SEQ_NO = Pattern.compile("seqNo\\D+(\\d+)");
+    private static final Pattern NEW = Pattern.compile("new (\\d+)");
     private static final Pattern PUBLISHED = Pattern.compile("published (\\d+)");
     private static final Pattern EPOCH_DROPS = Pattern.compile("epochDrops (\\d+)");
     private static final Pattern OWN = Pattern.compile("own (\\d+)");
@@ -445,6 +534,18 @@ class HostedSnapshotTest {
             leader.resume();
         }
         cluster.awaitLeader();
+    }
+
+    private static final Pattern DISCARDED = Pattern.compile("(\\d+) unconfirmed frames are not resent");
+
+    /** The frames the host's façade discarded, lost at an election or to another session's binding (A-10), in all. */
+    private static long discardedUnconfirmed(final ClusterProcesses.Child child) {
+        long total = 0;
+        for (final String line : child.lines("unconfirmed frames are not resent")) {
+            final Matcher matcher = DISCARDED.matcher(line);
+            total += matcher.find() ? Long.parseLong(matcher.group(1)) : 0;
+        }
+        return total;
     }
 
     private static long lastNumber(final ClusterProcesses.Child child, final String contains, final Pattern pattern) {

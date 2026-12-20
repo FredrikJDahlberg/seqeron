@@ -112,6 +112,8 @@ public final class ClusterCtl {
     private static final int NAME_LENGTH = 32;
 
     private static final int NO_GROUP = 0;
+    /** No int32 id equals it, so no listed instance reads as unlisted. */
+    private static final int NO_INSTANCE = Integer.MIN_VALUE;
 
     /** Ingress is tried over this node's own aeron:ipc first; a follower answers on neither, so keep it short. */
     private static final long IPC_CONNECT_TIMEOUT_MS = 500;
@@ -473,7 +475,8 @@ public final class ClusterCtl {
             }
             final String moved = log.movedSource(topology);
             if (moved != null) {
-                System.err.println("[clusterctl] load-topology: " + moved + "; a source's group is fixed (spec S-8)");
+                System.err.println("[clusterctl] load-topology: " + moved +
+                                   "; a source's group and an instance's gateway are fixed (spec S-8)");
                 return 1;
             }
 
@@ -584,6 +587,8 @@ public final class ClusterCtl {
         private final ApplicationRegisteredDecoder application = new ApplicationRegisteredDecoder();
         private final byte[] groupNameBytes = new byte[GroupsRegisteredDecoder.groupNamesLength()];
         private final Int2IntHashMap sourceGroups = new Int2IntHashMap(NO_GROUP);
+        /** Each listed gateway instance's {@code gatewaySourceId}, by {@code gatewayId}. */
+        private final Int2IntHashMap instanceSources = new Int2IntHashMap(NO_INSTANCE);
         private final List<PublishedFrame> published = new ArrayList<>();
 
         /** The latest {@code GroupsRegistered}'s names, slot by slot; all null before one. */
@@ -626,6 +631,7 @@ public final class ClusterCtl {
                 gateway.wrap(event.buffer(), event.payloadOffset(), GatewayRegisteredDecoder.BLOCK_LENGTH,
                              GatewayRegisteredDecoder.SCHEMA_VERSION);
                 sourceGroups.put(gateway.gatewaySourceId(), gateway.groupId());
+                instanceSources.put(gateway.gatewayId(), gateway.gatewaySourceId());
             }
             case SystemFrame.APPLICATION_REGISTERED -> {
                 application.wrap(event.buffer(), event.payloadOffset(), ApplicationRegisteredDecoder.BLOCK_LENGTH,
@@ -650,12 +656,20 @@ public final class ClusterCtl {
             return true;
         }
 
-        /** The first of the file's sources the log registered with another group, described; null if none. */
+        /**
+         * The first of the file's sources the log registered with another group, or instances under another gateway,
+         * described; null if none.
+         */
         private String movedSource(final TopologyDocument topology) {
             for (final TopologyRow row : topology.gateways()) {
                 final String moved = moved(row.gatewayName(), row.gatewaySourceId(), row.groupId());
                 if (moved != null) {
                     return moved;
+                }
+                final int listed = instanceSources.get(row.gatewayId());
+                if (listed != NO_INSTANCE && listed != row.gatewaySourceId()) {
+                    return row.gatewayName() + " puts gatewayId " + row.gatewayId() + " under gatewaySourceId " +
+                        row.gatewaySourceId() + ", which the log registered under " + listed;
                 }
             }
             for (final ApplicationRow row : topology.applications()) {

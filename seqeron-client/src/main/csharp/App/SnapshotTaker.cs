@@ -48,6 +48,9 @@ internal sealed class SnapshotTaker : ISnapshotRestoreHandler
     // The round confirmed and not yet told to the Replayer, or 0; told once its file is durable.
     private long _pendingConfirmed;
     private bool _serialized;
+    // Whether the round's end is this instance's to place, until another takes the role.
+    private bool _publisher;
+    // Whether that end is still to be placed.
     private bool _publishing;
     private int _recordCount;
     private long _length;
@@ -96,6 +99,7 @@ internal sealed class SnapshotTaker : ISnapshotRestoreHandler
     internal void OnSnapshotStarted(long startedRound, long cutClusterSeqNo, long cutPosition, long cutTimestampNs,
                                     SnapshotHeader header, bool mayPublish)
     {
+        _publisher = false;
         _publishing = false;
         _serialized = false;
         if (!_participating || header.EncodedLength > SnapshotFormat.MaxRecordLength)
@@ -124,6 +128,7 @@ internal sealed class SnapshotTaker : ISnapshotRestoreHandler
         }
         _store.Commit(_recordCount, _length, _crc, _listener.FormatVersion);
         _serialized = true;
+        _publisher = mayPublish;
         _publishing = mayPublish;
     }
 
@@ -151,7 +156,15 @@ internal sealed class SnapshotTaker : ISnapshotRestoreHandler
     /// <summary>This instance may no longer publish this round: another took the role. It does not resume.</summary>
     internal void StopPublishing()
     {
+        _publisher = false;
         _publishing = false;
+    }
+
+    /// <summary>An application's gate opened, so everything it had sent is on the queue or lost, and a lost one is not
+    /// resent (A-10): the publisher of a round whose end it has not seen places that end again.</summary>
+    internal void OnGateOpened()
+    {
+        _publishing = _serialized && _publisher;
     }
 
     internal bool IsPublishing => _publishing;

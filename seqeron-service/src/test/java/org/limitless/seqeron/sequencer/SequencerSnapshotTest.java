@@ -30,12 +30,14 @@ class SequencerSnapshotTest {
     private static final long TOPOLOGY_SESSION = SequencerTest.SESSION_ID + 1;
     private static final long PAYLOAD_SESSION = SequencerTest.SESSION_ID + 2;
     private static final int GATEWAYS = 4;
+    private static final int APPLICATION = 30;
 
     /** Fields that are not state: scratch, codecs, and the snapshot's own bookkeeping. */
-    private static final Set<String> NOT_STATE = Set.of("sink", "memberId", "encodeBuffer", "groupNamesBytes",
-        "offeredGroupNames", "prologue", "snapshotSources", "snapshotSessions", "snapshotDesignated",
-        "restoredSources", "restoredBindings", "restoredDesignations", "restoredRows", "restoredPending",
-        "restoredTopology", "restored", "snapshotTopology");
+    private static final Set<String> NOT_STATE =
+        Set.of("sink", "memberId", "encodeBuffer", "groupNamesBytes", "offeredGroupNames", "prologue",
+               "snapshotSources", "snapshotSessions", "snapshotDesignated", "restoredSources", "restoredBindings",
+               "restoredDesignations", "restoredRows", "restoredPending", "restoredTopology", "restored",
+               "snapshotTopology", "snapshotApplicationSessions", "restoredApplicationBindings");
 
     /** One step of a sequence, applied to a Sequencer. */
     private interface Step extends Consumer<Sequencer> { }
@@ -55,6 +57,9 @@ class SequencerSnapshotTest {
         final List<Step> steps = new ArrayList<>();
         final long[] now = {SequencerTest.TIMESTAMP};
         steps.add(ingress(TOPOLOGY_SESSION, now[0], 0, b -> SequencerTest.encodeIngressGroupsRegistered(b, 0, "a", "b")));
+        // The term and leader the steps leave in force, as generated, for an ApplicationStarted to name.
+        final long[] term = { 1 };
+        final int[] leader = { 0 };
         steps.add(sequencer -> sequencer.leadershipChanged(1, 0, now[0]));
         for (int row = 1; row <= GATEWAYS; row++) {
             final int id = row;
@@ -63,6 +68,8 @@ class SequencerSnapshotTest {
                               b -> SequencerTest.encodeIngressGatewayRegistered(b, 0, id, sourceId, "GW-" + id,
                                                                                 (id - 1) % 2, GATEWAYS - id)));
         }
+        steps.add(ingress(TOPOLOGY_SESSION, now[0], 0,
+                          b -> SequencerTest.encodeIngressApplicationRegistered(b, 0, APPLICATION, 1)));
         final int interval = 1 + random.nextInt(4);
         final int bytes = random.nextBoolean() ? 0 : 500;
         steps.add(ingress(TOPOLOGY_SESSION, now[0], 0,
@@ -73,22 +80,40 @@ class SequencerSnapshotTest {
             final int gatewayId = 1 + random.nextInt(GATEWAYS);
             final int sourceId = 9 + (gatewayId - 1) / 2;
             final long gatewaySession = 100 + gatewayId + 10L * random.nextInt(3);
-            switch (random.nextInt(9)) {
-                case 0 -> steps.add(ingress(gatewaySession, timestamp, 0,
-                                            b -> SequencerTest.encodeIngressGatewayStarted(b, 0, gatewayId, sourceId)));
-                case 1 -> steps.add(sequencer -> sequencer.sessionClosed(gatewaySession, timestamp));
-                case 2 -> steps.add(ingress(TOPOLOGY_SESSION, timestamp, 0,
-                                            b -> SequencerTest.encodeIngressActivationRequested(b, 0, gatewayId)));
-                case 3 -> steps.add(ingress(TOPOLOGY_SESSION, timestamp, 0,
-                                            b -> SequencerTest.encodeIngressSnapshotRequested(b, 0, 1)));
-                case 4 -> {
-                    final int term = 2 + random.nextInt(3);
-                    final int leader = random.nextInt(3);
-                    steps.add(sequencer -> sequencer.leadershipChanged(term, leader, timestamp));
-                }
-                case 5 -> steps.add(sequencer -> sequencer.sessionClosed(TOPOLOGY_SESSION, timestamp));
-                case 6 -> steps.add(ingress(PAYLOAD_SESSION, timestamp, 0, b -> SequencerTest.encodeIngressPayload(b, 0)));
-                default -> steps.add(sequencer -> sequencer.clusterHeartbeat(timestamp));
+            final long applicationSession = 200 + random.nextInt(3);
+            switch (random.nextInt(11)) {
+            case 0 ->
+                steps.add(ingress(gatewaySession, timestamp, 0,
+                                  b -> SequencerTest.encodeIngressGatewayStarted(b, 0, gatewayId, sourceId)));
+            case 1 -> steps.add(sequencer -> sequencer.sessionClosed(gatewaySession, timestamp));
+            case 2 ->
+                steps.add(ingress(TOPOLOGY_SESSION, timestamp, 0,
+                                  b -> SequencerTest.encodeIngressActivationRequested(b, 0, gatewayId)));
+            case 3 ->
+                steps.add(ingress(TOPOLOGY_SESSION, timestamp, 0,
+                                  b -> SequencerTest.encodeIngressSnapshotRequested(b, 0, 1)));
+            case 4 -> {
+                final int newTerm = 2 + random.nextInt(3);
+                final int newLeader = random.nextInt(3);
+                term[0] = newTerm;
+                leader[0] = newLeader;
+                steps.add(sequencer -> sequencer.leadershipChanged(newTerm, newLeader, timestamp));
+            }
+            case 9 -> {
+                final long startedTerm = random.nextInt(4) == 0 ? term[0] - 1 : term[0];
+                final int member = random.nextBoolean() ? leader[0] : -1;
+                steps.add(ingress(applicationSession, timestamp, 0,
+                                  b
+                                  -> SequencerTest.encodeIngressApplicationStarted(b, 0, APPLICATION, APPLICATION,
+                                                                                   member, startedTerm)));
+            }
+            case 10 ->
+                steps.add(random.nextBoolean()
+                              ? ingress(applicationSession, timestamp, 0, b -> SequencerTest.encodeIngressPayload(b, 0))
+                              : sequencer -> sequencer.sessionClosed(applicationSession, timestamp));
+            case 5 -> steps.add(sequencer -> sequencer.sessionClosed(TOPOLOGY_SESSION, timestamp));
+            case 6 -> steps.add(ingress(PAYLOAD_SESSION, timestamp, 0, b -> SequencerTest.encodeIngressPayload(b, 0)));
+            default -> steps.add(sequencer -> sequencer.clusterHeartbeat(timestamp));
             }
         }
         return steps;
@@ -124,7 +149,8 @@ class SequencerSnapshotTest {
         for (long seed = 1; seed <= 300; seed++) {
             final SplittableRandom random = new SplittableRandom(seed);
             final List<Step> steps = sequence(random, 60);
-            final int cut = 6 + random.nextInt(steps.size() - 6);
+            // Past the topology rows: keepTopologyRow stores a row before its groupSeqNo is stamped.
+            final int cut = 7 + random.nextInt(steps.size() - 7);
 
             final FrameRecorder originalFrames = new FrameRecorder();
             final Sequencer original = new Sequencer(0, originalFrames);

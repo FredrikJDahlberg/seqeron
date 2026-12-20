@@ -5,9 +5,11 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "Aeron.h"
 #include "FragmentAssembler.h"
@@ -82,10 +84,21 @@ class ReplayScan
             m_aeron->addSubscription(std::string(IPC_CHANNEL) + "|tether=false", protocol::REPLAYER_CONTROL_STREAM_ID);
     }
 
-    // A registration that never resolved has no owner to release it, so each is found and dropped here.
+    // A registration that never resolved has no owner to release it, so each is found and dropped here. One the driver
+    // refused throws, and there is then nothing to release.
     ~ReplayScan()
     {
-        resolveResources();
+        for (const auto resolve :
+             { &ReplayScan::resolveControl, &ReplayScan::resolveRequest, &ReplayScan::resolveReplay })
+        {
+            try
+            {
+                (this->*resolve)();
+            }
+            catch (const std::exception&)
+            {
+            }
+        }
     }
 
     ReplayScan(const ReplayScan&) = delete;
@@ -134,6 +147,7 @@ class ReplayScan
 
   private:
     static constexpr int FRAGMENT_LIMIT = 16;
+    static constexpr std::int64_t NO_REGISTRATION = -1;
     static constexpr std::size_t REQUEST_BUFFER_LENGTH = 96;
     static constexpr std::chrono::milliseconds RESEND_INTERVAL{ 100 };
     static constexpr std::chrono::seconds ATTACH_TIMEOUT{ 10 };
@@ -142,17 +156,40 @@ class ReplayScan
 
     void resolveResources()
     {
-        if (!m_controlSub)
+        resolveControl();
+        resolveRequest();
+        resolveReplay();
+    }
+
+    void resolveControl()
+    {
+        resolve(m_controlSubId, m_controlSub, [this](const std::int64_t id) { return m_aeron->findSubscription(id); });
+    }
+
+    void resolveRequest()
+    {
+        resolve(m_requestPubId, m_requestPub, [this](const std::int64_t id) { return m_aeron->findPublication(id); });
+    }
+
+    void resolveReplay()
+    {
+        resolve(m_replaySubId, m_replaySub, [this](const std::int64_t id) { return m_aeron->findSubscription(id); });
+    }
+
+    // Aeron forgets a registration once it is found or refused, and throws for one it does not know, so the id is kept
+    // only while it is pending.
+    template<typename Resource, typename Find>
+    static void resolve(std::int64_t& registrationId, std::shared_ptr<Resource>& resource, const Find& find)
+    {
+        if (registrationId < 0)
         {
-            m_controlSub = m_aeron->findSubscription(m_controlSubId);
+            return;
         }
-        if (!m_requestPub)
+        const std::int64_t pending = std::exchange(registrationId, NO_REGISTRATION);
+        resource = find(pending);
+        if (!resource)
         {
-            m_requestPub = m_aeron->findPublication(m_requestPubId);
-        }
-        if (!m_replaySub && m_replaySubId >= 0)
-        {
-            m_replaySub = m_aeron->findSubscription(m_replaySubId);
+            registrationId = pending;
         }
     }
 
@@ -353,9 +390,9 @@ class ReplayScan
     std::int64_t m_position{ 0 };
     bool m_firstFrameSeen{ false };
 
-    std::int64_t m_requestPubId{ -1 };
-    std::int64_t m_controlSubId{ -1 };
-    std::int64_t m_replaySubId{ -1 };
+    std::int64_t m_requestPubId{ NO_REGISTRATION };
+    std::int64_t m_controlSubId{ NO_REGISTRATION };
+    std::int64_t m_replaySubId{ NO_REGISTRATION };
     std::shared_ptr<aeron::Publication> m_requestPub;
     std::shared_ptr<aeron::Subscription> m_controlSub;
     std::shared_ptr<aeron::Subscription> m_replaySub;

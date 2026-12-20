@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
+import org.agrona.LangUtil;
 import org.agrona.concurrent.IdleStrategy;
 import org.agrona.concurrent.NoOpLock;
 import org.agrona.concurrent.UnsafeBuffer;
@@ -98,6 +99,8 @@ final class AeronLogRelay implements AutoCloseable, Sequencer.FrameSink {
     private long nowMs;
     private long nextRecordingCheckMs;
     private boolean fatal;
+    /** What the derivation threw, raised from the duty cycle rather than left to the poll. */
+    private Throwable derivationFailure;
 
     /**
      * Creates the local queues and starts the local archive recording them.
@@ -170,7 +173,7 @@ final class AeronLogRelay implements AutoCloseable, Sequencer.FrameSink {
             while (running.get() && !fatal) {
                 idle.idle(doWork());
             }
-        } catch (final RuntimeException ex) {
+        } catch (final Throwable ex) {
             fatal = true;
             Logger.fault(Logger.CoreComponent.QueueRelay, Logger.CoreEventCode.ReplayDutyCycleFailure, nodeId,
                          "FATAL: the log relay's duty cycle terminated by an uncaught exception (%s)", ex.toString());
@@ -208,6 +211,9 @@ final class AeronLogRelay implements AutoCloseable, Sequencer.FrameSink {
             return work + 1;
         }
         final int fragments = replay.controlledPoll(handler, FRAGMENT_LIMIT);
+        if (derivationFailure != null) {
+            LangUtil.rethrowUnchecked(derivationFailure);
+        }
         if (fragments == 0 && !fatal) {
             imageSeen |= replay.imageCount() > 0;
             if (imageSeen && replay.imageCount() == 0) {
@@ -336,7 +342,12 @@ final class AeronLogRelay implements AutoCloseable, Sequencer.FrameSink {
         imageSeen = false;
         final ControlledFragmentAssembler entries =
             new ControlledFragmentAssembler((buffer, offset, length, header) -> {
-                deriver.onLogEntry(buffer, offset, length);
+                try {
+                    deriver.onLogEntry(buffer, offset, length);
+                } catch (final Throwable ex) {
+                    derivationFailure = ex; // Image.controlledPoll would hand it to the error handler and carry on
+                    return Action.ABORT;
+                }
                 return Action.CONTINUE;
             });
         handler = (buffer, offset, length, header) -> {
@@ -344,7 +355,9 @@ final class AeronLogRelay implements AutoCloseable, Sequencer.FrameSink {
             if (ends) {
                 relay.onEntry(header.position(), nowMs);
             }
-            entries.onFragment(buffer, offset, length, header);
+            if (entries.onFragment(buffer, offset, length, header) == Action.ABORT) {
+                return Action.ABORT;
+            }
             return ends && !pending.isEmpty() ? Action.BREAK : Action.CONTINUE;
         };
         replaySessionId =

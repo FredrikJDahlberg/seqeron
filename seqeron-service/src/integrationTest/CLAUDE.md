@@ -63,6 +63,13 @@ also holds a member to trimming its log past its first segment by itself once it
 its queues need, and to starting a host after, and a snapshot toggled with no policy to being refused while the
 cluster sequences on. A member whose snapshot archive connection `InProcessCluster.breakSnapshotArchive` points at no
 archive (through `SequencerServer.launch`'s `serviceArchive` overload) is held to raising a fatal at the next round.
+`PoisonEntryTest` has every `Sequencer` in the JVM throw at one heartbeat, a `RuntimeException` or an `Error`, through
+`Sequencer.injectFault`, and holds every member, each member's Replayer and a gateway host to raising a fatal, and no
+queue to carrying a frame of that entry or a later one.
+`ExactlyOnceIngressTest` holds the duplicates of `doc/records/plans/open-issues-plan.md` 2.3, cases 2 to 4, fixed, by
+leaving a frame appended on the leader and uncommitted while the next writer may act: a new leader's replica and a
+restarted one reply once (spec S-10), and a restarted gateway instance serves only once its own `GatewayStarted` is on
+its queue, so every frame its predecessor's session placed is already there.
 `SystemTestWatcher` fails
 a test on any error a driver, archive or consensus module logs, less the ones a test names and explains. It runs on
 JUnit 6, which `aeron-test-support` is built against, on cluster port base 9500, and in CI's `java integration` job;

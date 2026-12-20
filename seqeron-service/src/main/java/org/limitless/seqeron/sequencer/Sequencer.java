@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableDirectByteBuffer;
+import org.agrona.LangUtil;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.collections.Int2IntHashMap;
 import org.agrona.collections.IntArrayList;
@@ -12,6 +13,7 @@ import org.agrona.collections.Long2LongHashMap;
 import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.protocol.SystemFrame;
 import org.limitless.seqeron.sbe.frame.ApplicationRegisteredDecoder;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedDecoder;
 import org.limitless.seqeron.sbe.frame.ClusterHeartbeatEncoder;
 import org.limitless.seqeron.sbe.frame.GatewayActivationRequestedDecoder;
 import org.limitless.seqeron.sbe.frame.GatewayActiveEncoder;
@@ -32,6 +34,8 @@ import org.limitless.seqeron.sbe.frame.UnsequencedDecoder;
 import org.limitless.seqeron.sbe.frame.UnsequencedHeaderDecoder;
 import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
 import org.limitless.seqeron.sbe.frame.UnsequencedSystemHeaderDecoder;
+import org.limitless.seqeron.sbe.sequencer.ApplicationBindingDecoder;
+import org.limitless.seqeron.sbe.sequencer.ApplicationBindingEncoder;
 import org.limitless.seqeron.sbe.sequencer.DesignationDecoder;
 import org.limitless.seqeron.sbe.sequencer.DesignationEncoder;
 import org.limitless.seqeron.sbe.sequencer.GatewayRowDecoder;
@@ -93,6 +97,30 @@ public final class Sequencer implements SequencerSnapshot {
     private static final long NO_BINDING = Long.MIN_VALUE;
 
     /**
+     * {@code ApplicationStarted.memberId} of a replica that runs on no member, whose claim no leader check applies to.
+     */
+    private static final int OFF_CLUSTER = -1;
+
+    /**
+     * Where {@link #injectFault} has every Sequencer throw: once the frame at {@code clusterSeqNo} has reached its
+     * first queue, so that the entry has emitted part of its output.
+     * @param clusterSeqNo the frame to throw at
+     * @param error        what to throw: a {@link RuntimeException} or an {@link Error}
+     */
+    public record Fault(long clusterSeqNo, Throwable error) { }
+
+    /** The fault every Sequencer in this JVM raises, or null. */
+    private static volatile Fault fault;
+
+    /**
+     * Has every Sequencer in this JVM throw as {@code fault} says, as a deterministic fault in its code would, until
+     * called again with null. Test harnesses only.
+     */
+    public static void injectFault(final Fault fault) {
+        Sequencer.fault = fault;
+    }
+
+    /**
      * How long, in cluster time, a designated instance has to answer {@code GatewayActive} with {@code
      * GatewayStarted} before {@link #clusterHeartbeat} hands the role to a sibling. It is a
      * failover deadline, so it does not cover a cold start's replay: a pair still replaying trades the role
@@ -138,6 +166,7 @@ public final class Sequencer implements SequencerSnapshot {
     private final ApplicationRegisteredDecoder applicationRegisteredDecoder = new ApplicationRegisteredDecoder();
     private final GatewayRegisteredDecoder gatewayRegisteredDecoder = new GatewayRegisteredDecoder();
     private final GatewayStartedDecoder gatewayStartedDecoder = new GatewayStartedDecoder();
+    private final ApplicationStartedDecoder applicationStartedDecoder = new ApplicationStartedDecoder();
     private final GatewayActivationRequestedDecoder activationRequestedDecoder =
         new GatewayActivationRequestedDecoder();
     private final SnapshotPolicyRegisteredDecoder snapshotPolicyDecoder = new SnapshotPolicyRegisteredDecoder();
@@ -168,7 +197,7 @@ public final class Sequencer implements SequencerSnapshot {
      */
     private static final class GatewayRow {
         final int gatewayId;
-        int gatewaySourceId;
+        final int gatewaySourceId;
         short preferenceRank;
         long boundSession = NO_BINDING;
 
@@ -227,6 +256,19 @@ public final class Sequencer implements SequencerSnapshot {
      * GatewayRow#boundSession} was replaced by a later {@code GatewayStarted} (<b>S-6</b> case 3).
      */
     private final Long2LongHashMap sessionGateway = new Long2LongHashMap(NO_BINDING);
+
+    /**
+     * Every session an {@code ApplicationStarted} bound, to that frame's {@code applicationSourceId}, until the session
+     * closes. A session that is not its application's {@link #applicationSession} was replaced (<b>S-10</b>).
+     */
+    private final Long2LongHashMap sessionApplication = new Long2LongHashMap(NO_BINDING);
+
+    /** Each application's session, as its latest {@code ApplicationStarted} bound it, until that session closes. */
+    private final Long2LongHashMap applicationSession = new Long2LongHashMap(NO_BINDING);
+
+    /** The term of the latest {@code LeadershipChanged}, and the member that leads in it; -1 before the first. */
+    private long leadershipTermId = -1;
+    private int leaderMemberId = -1;
 
     /** Each logical gateway's designated instance: {@code gatewaySourceId} to the last {@code GatewayActive}'s. */
     private final Long2LongHashMap designatedGateway = new Long2LongHashMap(NO_BINDING);
@@ -425,6 +467,9 @@ public final class Sequencer implements SequencerSnapshot {
         }
         final int bodyOffset = prefixOffset + UnsequencedDecoder.payloadHeaderLength();
         final int systemEventType = system ? systemHeaderDecoder.systemEventType() : 0;
+        if (systemEventType != SystemFrame.APPLICATION_STARTED && replacedApplicationSession(sessionId)) {
+            return reject("a frame arrived on a session a later ApplicationStarted replaced");
+        }
         if (system && !admitSystem(buffer, bodyOffset, systemEventType, sourceId, sessionId)) {
             return false;
         }
@@ -514,6 +559,27 @@ public final class Sequencer implements SequencerSnapshot {
 
         final int version = MessageHeaderDecoder.SCHEMA_VERSION;
         switch (systemEventType) {
+        case SystemFrame.APPLICATION_STARTED -> {
+            applicationStartedDecoder.wrap(buffer, bodyOffset, ApplicationStartedDecoder.BLOCK_LENGTH, version);
+            final int applicationSourceId = applicationStartedDecoder.applicationSourceId();
+            if (sourceGroup.get(applicationSourceId) == NO_GROUP || listClaims(applicationSourceId)) {
+                return reject("ApplicationStarted names sourceId " + applicationSourceId +
+                              ", which no application row does");
+            }
+            if (applicationSourceId != sourceId) {
+                return reject("ApplicationStarted for sourceId " + applicationSourceId + " carries sourceId " +
+                              sourceId);
+            }
+            if (applicationStartedDecoder.leadershipTermId() != leadershipTermId) {
+                return reject("ApplicationStarted names term " + applicationStartedDecoder.leadershipTermId() +
+                              ", not the current " + leadershipTermId);
+            }
+            final int memberId = applicationStartedDecoder.memberId();
+            if (memberId != OFF_CLUSTER && memberId != leaderMemberId) {
+                return reject("ApplicationStarted comes from member " + memberId + ", which does not lead");
+            }
+            return true;
+        }
             case SystemFrame.GATEWAY_STARTED -> {
                 gatewayStartedDecoder.wrap(buffer, bodyOffset, GatewayStartedDecoder.BLOCK_LENGTH, version);
                 final int gatewayId = gatewayStartedDecoder.gatewayId();
@@ -546,8 +612,17 @@ public final class Sequencer implements SequencerSnapshot {
             }
             case SystemFrame.GATEWAY_REGISTERED -> {
                 gatewayRegisteredDecoder.wrap(buffer, bodyOffset, GatewayRegisteredDecoder.BLOCK_LENGTH, version);
-                return admitRow("GatewayRegistered", sessionId, gatewayRegisteredDecoder.gatewaySourceId(),
-                                gatewayRegisteredDecoder.groupId());
+                if (!admitRow("GatewayRegistered", sessionId, gatewayRegisteredDecoder.gatewaySourceId(),
+                              gatewayRegisteredDecoder.groupId())) {
+                    return false;
+                }
+                final GatewayRow row = rowFor(gatewayRegisteredDecoder.gatewayId());
+                if (row != null && row.gatewaySourceId != gatewayRegisteredDecoder.gatewaySourceId()) {
+                    return reject("GatewayRegistered moves gatewayId " + row.gatewayId + " from gatewaySourceId " +
+                                  row.gatewaySourceId + " to " + gatewayRegisteredDecoder.gatewaySourceId() +
+                                  "; an instance's gateway is fixed");
+                }
+                return true;
             }
             case SystemFrame.APPLICATION_REGISTERED -> {
                 applicationRegisteredDecoder.wrap(buffer, bodyOffset, ApplicationRegisteredDecoder.BLOCK_LENGTH,
@@ -659,6 +734,10 @@ public final class Sequencer implements SequencerSnapshot {
      */
     private void applySystem(final int systemEventType, final long sessionId, final long timestamp) {
         switch (systemEventType) {
+        case SystemFrame.APPLICATION_STARTED -> {
+            sessionApplication.put(sessionId, applicationStartedDecoder.applicationSourceId());
+            applicationSession.put(applicationStartedDecoder.applicationSourceId(), sessionId);
+        }
             case SystemFrame.GROUPS_REGISTERED -> {
                 topologySession = sessionId;
                 if (activeGroupMask == 0) {
@@ -768,6 +847,8 @@ public final class Sequencer implements SequencerSnapshot {
      * @param timestamp now
      */
     public void leadershipChanged(final long leadershipTermId, final int leaderMemberId, final long timestamp) {
+        this.leadershipTermId = leadershipTermId;
+        this.leaderMemberId = leaderMemberId;
         final long clusterSeq = ++clusterSeqNo;
         leadershipChangedEncoder.wrapAndApplyHeader(encodeBuffer, 0, headerEncoder);
         stampSynthesized(leadershipChangedEncoder.header(), SystemFrame.LEADERSHIP_CHANGED, clusterSeq, timestamp);
@@ -874,6 +955,10 @@ public final class Sequencer implements SequencerSnapshot {
     public boolean sessionClosed(final long sessionId, final long timestamp) {
         if (topologySession == sessionId) {
             topologySession = NO_TOPOLOGY_SESSION;
+        }
+        final long application = sessionApplication.remove(sessionId);
+        if (application != NO_BINDING && applicationSession.get(application) == sessionId) {
+            applicationSession.remove(application);
         }
         final boolean promoted = promoteOnClose(sessionId, timestamp);
         final long clusterSeq = ++clusterSeqNo;
@@ -989,7 +1074,6 @@ public final class Sequencer implements SequencerSnapshot {
             gatewayRows.add(new GatewayRow(gatewayId, gatewaySourceId, preferenceRank));
             return;
         }
-        row.gatewaySourceId = gatewaySourceId;
         row.preferenceRank = preferenceRank;
     }
 
@@ -1043,6 +1127,10 @@ public final class Sequencer implements SequencerSnapshot {
                 queueHeaderEncoder.wrap(buffer, MessageHeaderEncoder.ENCODED_LENGTH)
                     .groupSeqNo(++groupSeqNos[groupId - 1]);
                 sink.publish(groupId, buffer, length);
+                final Fault injected = fault;
+                if (injected != null && injected.clusterSeqNo() == clusterSeqNo) {
+                    LangUtil.rethrowUnchecked(injected.error());
+                }
             }
         }
     }
@@ -1129,6 +1217,12 @@ public final class Sequencer implements SequencerSnapshot {
                (rowFor((int)boundGatewayId).boundSession != sessionId || !isDesignated((int)boundGatewayId));
     }
 
+    /** Whether an {@code ApplicationStarted} bound {@code sessionId} and a later one bound another (<b>S-10</b>). */
+    private boolean replacedApplicationSession(final long sessionId) {
+        final long application = sessionApplication.get(sessionId);
+        return application != NO_BINDING && applicationSession.get(application) != sessionId;
+    }
+
     /** The Gateway row for {@code gatewayId}, or null if no load has named that instance. */
     private GatewayRow rowFor(final int gatewayId) {
         for (final GatewayRow row : gatewayRows) {
@@ -1142,7 +1236,7 @@ public final class Sequencer implements SequencerSnapshot {
     // ── Snapshot ─────────────────────────────────────────
 
     /** The format {@link #onSnapshot} writes. */
-    static final int SNAPSHOT_FORMAT_VERSION = 1;
+    static final int SNAPSHOT_FORMAT_VERSION = 2;
 
     private final org.limitless.seqeron.sbe.sequencer.MessageHeaderEncoder snapshotHeaderEncoder =
         new org.limitless.seqeron.sbe.sequencer.MessageHeaderEncoder();
@@ -1154,6 +1248,7 @@ public final class Sequencer implements SequencerSnapshot {
     private final DesignationEncoder designationEncoder = new DesignationEncoder();
     private final GatewayRowEncoder gatewayRowEncoder = new GatewayRowEncoder();
     private final PendingActivationEncoder pendingActivationEncoder = new PendingActivationEncoder();
+    private final ApplicationBindingEncoder applicationBindingEncoder = new ApplicationBindingEncoder();
     private final SequencerEndEncoder endEncoder = new SequencerEndEncoder();
 
     /** The keys of the maps, in order, as the snapshot being written holds them. */
@@ -1161,10 +1256,12 @@ public final class Sequencer implements SequencerSnapshot {
     private long[] snapshotSessions = new long[0];
     private long[] snapshotDesignated = new long[0];
     private long[] snapshotTopology = new long[0];
+    private long[] snapshotApplicationSessions = new long[0];
     private final TopologyRowEncoder topologyRowEncoder = new TopologyRowEncoder();
 
     /** How many entries of each kind the snapshot being read has carried. */
     private int restoredSources, restoredBindings, restoredDesignations, restoredRows, restoredPending, restoredTopology;
+    private int restoredApplicationBindings;
 
     /** Whether {@link #onRestore} has read a whole snapshot, its end included. */
     private boolean restored;
@@ -1229,6 +1326,7 @@ public final class Sequencer implements SequencerSnapshot {
             snapshotSessions = sortedLongs(sessionGateway.keySet());
             snapshotDesignated = sortedLongs(designatedGateway.keySet());
             snapshotTopology = topologyFrames.keySet().stream().mapToLong(Long::longValue).toArray();
+            snapshotApplicationSessions = sortedLongs(sessionApplication.keySet());
             return encodeState(buffer);
         }
         int index = recordIndex - 1;
@@ -1281,6 +1379,16 @@ public final class Sequencer implements SequencerSnapshot {
             return MessageHeaderEncoder.ENCODED_LENGTH + topologyRowEncoder.encodedLength();
         }
         index -= snapshotTopology.length;
+        if (index < snapshotApplicationSessions.length) {
+            final long sessionId = snapshotApplicationSessions[index];
+            final long application = sessionApplication.get(sessionId);
+            applicationBindingEncoder.wrapAndApplyHeader(buffer, 0, snapshotHeaderEncoder)
+                .sessionId(sessionId)
+                .applicationSourceId((int)application)
+                .current((short)(applicationSession.get(application) == sessionId ? 1 : 0));
+            return MessageHeaderEncoder.ENCODED_LENGTH + applicationBindingEncoder.encodedLength();
+        }
+        index -= snapshotApplicationSessions.length;
         if (index == 0) {
             endEncoder.wrapAndApplyHeader(buffer, 0, snapshotHeaderEncoder)
                 .sourceGroups(snapshotSources.length)
@@ -1288,7 +1396,8 @@ public final class Sequencer implements SequencerSnapshot {
                 .designations(snapshotDesignated.length)
                 .gatewayRows(gatewayRows.size())
                 .pendingActivations(pendingActivations.size())
-                .topologyRows(snapshotTopology.length);
+                .topologyRows(snapshotTopology.length)
+                .applicationBindings(snapshotApplicationSessions.length);
             return MessageHeaderEncoder.ENCODED_LENGTH + endEncoder.encodedLength();
         }
         return 0;
@@ -1309,7 +1418,9 @@ public final class Sequencer implements SequencerSnapshot {
             .lastSnapshotStart(lastSnapshotStart)
             .snapshotBytes(snapshotBytes)
             .bytesSinceSnapshot(bytesSinceSnapshot)
-            .roundDue((short)(roundDue ? 1 : 0));
+            .roundDue((short)(roundDue ? 1 : 0))
+            .leadershipTermId(leadershipTermId)
+            .leaderMemberId(leaderMemberId);
         final byte[] names = new byte[SequencerStateEncoder.groupNamesLength()];
         for (int slot = 0; slot < FrameLayer.MAX_GROUPS; slot++) {
             if (groupNames[slot] != null) {
@@ -1385,11 +1496,21 @@ public final class Sequencer implements SequencerSnapshot {
                 topologyFrames.put(topologyKey(frame), frame);
                 restoredTopology++;
             }
+            case ApplicationBindingDecoder.TEMPLATE_ID -> {
+                final ApplicationBindingDecoder entry =
+                    new ApplicationBindingDecoder().wrap(buffer, body, blockLength, version);
+                sessionApplication.put(entry.sessionId(), entry.applicationSourceId());
+                if (entry.current() != 0) {
+                    applicationSession.put(entry.applicationSourceId(), entry.sessionId());
+                }
+                restoredApplicationBindings++;
+            }
             case SequencerEndDecoder.TEMPLATE_ID -> {
                 final SequencerEndDecoder end = new SequencerEndDecoder().wrap(buffer, body, blockLength, version);
                 if (end.sourceGroups() != restoredSources || end.sessionBindings() != restoredBindings ||
                     end.designations() != restoredDesignations || end.gatewayRows() != restoredRows ||
-                    end.pendingActivations() != restoredPending || end.topologyRows() != restoredTopology) {
+                    end.pendingActivations() != restoredPending || end.topologyRows() != restoredTopology ||
+                    end.applicationBindings() != restoredApplicationBindings) {
                     throw new IllegalStateException("the Sequencer's snapshot ends with counts that differ from the "
                                                     + "entries it carried");
                 }
@@ -1415,6 +1536,8 @@ public final class Sequencer implements SequencerSnapshot {
         snapshotBytes = state.snapshotBytes();
         bytesSinceSnapshot = state.bytesSinceSnapshot();
         roundDue = state.roundDue() != 0;
+        leadershipTermId = state.leadershipTermId();
+        leaderMemberId = state.leaderMemberId();
         state.getGroupNames(groupNamesBytes, 0);
         activeGroupMask = 0;
         for (int slot = 0; slot < FrameLayer.MAX_GROUPS; slot++) {
@@ -1430,7 +1553,7 @@ public final class Sequencer implements SequencerSnapshot {
         prologueLength = state.prologueLength();
         state.getPrologue(prologue, 0, prologueLength);
         restoredSources = restoredBindings = restoredDesignations = restoredRows = restoredPending = 0;
-        restoredTopology = 0;
+        restoredTopology = restoredApplicationBindings = 0;
         restored = false;
     }
 

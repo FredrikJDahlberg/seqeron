@@ -51,7 +51,6 @@ import org.limitless.seqeron.sbe.hosted.CloseConnectionDecoder;
 import org.limitless.seqeron.sbe.hosted.ClusterTimeEncoder;
 import org.limitless.seqeron.sbe.hosted.ConnectionEncoder;
 import org.limitless.seqeron.sbe.hosted.DetachDecoder;
-import org.limitless.seqeron.sbe.hosted.DropReason;
 import org.limitless.seqeron.sbe.hosted.DroppedEncoder;
 import org.limitless.seqeron.sbe.hosted.FencedEncoder;
 import org.limitless.seqeron.sbe.hosted.GateClosedDecoder;
@@ -65,7 +64,6 @@ import org.limitless.seqeron.sbe.hosted.PayloadEncoder;
 import org.limitless.seqeron.sbe.hosted.PublishDecoder;
 import org.limitless.seqeron.sbe.hosted.Refusal;
 import org.limitless.seqeron.sbe.hosted.ReplyDecoder;
-import org.limitless.seqeron.sbe.hosted.ResolvedEncoder;
 import org.limitless.seqeron.sbe.hosted.RestoreRecordEncoder;
 import org.limitless.seqeron.sbe.hosted.RoleEncoder;
 import org.limitless.seqeron.sbe.hosted.SnapshotCutEncoder;
@@ -101,6 +99,8 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
     private static final long BACK_PRESSURE_NS = TimeUnit.SECONDS.toNanos(1);
     /** Of 10 s each: one whose request reached no leader times out after the election. */
     private static final int CONNECT_ATTEMPTS = 3;
+    /** {@code commandSeq} of a command that is not an Application's {@code Publish} (H-17). */
+    private static final long NO_SEQ = 0;
 
     private final HostProperties properties;
     private final int memberId;
@@ -145,7 +145,6 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
     private final RestoreRecordEncoder restoreOut = new RestoreRecordEncoder();
     private final SnapshotCutEncoder cutOut = new SnapshotCutEncoder();
     private final DroppedEncoder droppedOut = new DroppedEncoder();
-    private final ResolvedEncoder resolvedOut = new ResolvedEncoder();
     private final FencedEncoder fencedOut = new FencedEncoder();
     private final long commandWindow;
     private final ReplyAddress replyAddress = new ReplyAddress();
@@ -215,7 +214,6 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
     private long frames;
     private Counter retiredCounter;
     private long lastCommandSeq;
-    private long resolvedSent;
     private long loggedDropsAndDeclines;
     private long loggedPlaced;
     private long lastQueueLogNs;
@@ -264,7 +262,7 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
         consumerGroup = (int)properties.number("consumerGroup", 0);
         attachRules = new AttachRules(hostName, gatewayName != null, consumerGroup != 0);
         commandWindow = properties.number("commandWindow", 64 * 1024);
-        ledger = new CommandLedger(commandWindow, this::sendDropped);
+        ledger = new CommandLedger(commandWindow);
         placePerCycle = (int)properties.number("placePerCycle", 64);
         pendingCapacity = (int)properties.number("pendingCapacity", 0);
         queue = new ExpandableRingBuffer(BitUtil.findNextPositivePowerOfTwo((int)(2 * commandWindow)),
@@ -555,7 +553,6 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
         liveRequestId = requestId;
         ledger.reset();
         lastCommandSeq = 0;
-        resolvedSent = 0;
         retiredCounter.setOrdered(0);
         cutNo = 0;
         lastCanPublish = false;
@@ -730,7 +727,7 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
         switch (headerIn.templateId()) {
         case PublishDecoder.TEMPLATE_ID -> {
             publishIn.wrap(buffer, body, headerIn.blockLength(), headerIn.version());
-            final long expected = gatewayKind ? CommandLedger.NO_SEQ : lastCommandSeq + 1;
+            final long expected = gatewayKind ? NO_SEQ : lastCommandSeq + 1;
             if (publishIn.commandSeq() != expected) {
                 breach = "Publish commandSeq " + publishIn.commandSeq() + " but " + expected + " was expected";
             } else {
@@ -779,12 +776,6 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
     private void placeCommands() {
         if (!queue.isEmpty()) {
             queue.consume(place, placePerCycle);
-            ledger.flush();
-            if (ledger.resolved() != resolvedSent) {
-                resolvedSent = ledger.resolved();
-                resolvedOut.wrapAndApplyHeader(out, 0, headerOut).through(resolvedSent);
-                send(ProxyProtocol.HEADER + resolvedOut.encodedLength());
-            }
         }
         if (breach != null) {
             final String detail = breach;
@@ -801,7 +792,7 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
             templateId != CloseConnectionDecoder.TEMPLATE_ID && templateId != GateClosedDecoder.TEMPLATE_ID;
         final int body = offset + ProxyProtocol.HEADER;
         final long commandEpoch;
-        long commandSeq = CommandLedger.NO_SEQ;
+        long commandSeq = NO_SEQ;
         switch (templateId) {
         case ReplyDecoder.TEMPLATE_ID -> {
             replyIn.wrap(buffer, body, headerIn.blockLength(), headerIn.version());
@@ -826,7 +817,7 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
         }
         }
         if (ledger.stale(commandEpoch)) {
-            ledger.dropStale(length, windowed, commandSeq);
+            ledger.dropStale(length, windowed);
             retiredCounter.setOrdered(ledger.retired());
             return true;
         }
@@ -875,8 +866,11 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
                                      : app.publish(groups, publishIn.payloadId(), scratch, 0, payloadLength);
         }
         }
-        if (!ledger.settle(result, length, windowed, commandSeq)) {
+        if (!ledger.settle(result, length, windowed)) {
             return false;
+        }
+        if (result == Publish.REFUSED && commandSeq != NO_SEQ) {
+            sendDropped(commandSeq);
         }
         frames++;
         retiredCounter.setOrdered(ledger.retired());
@@ -1124,12 +1118,9 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
         send(ProxyProtocol.HEADER + gateOut.encodedLength());
     }
 
-    /** H-17: the ledger's report of a run of {@code Publish} commands it did not place. */
-    private void sendDropped(final long firstSeq, final long lastSeq, final CommandLedger.Reason reason) {
-        droppedOut.wrapAndApplyHeader(out, 0, headerOut)
-            .firstSeq(firstSeq)
-            .lastSeq(lastSeq)
-            .reason(reason == CommandLedger.Reason.EPOCH ? DropReason.EPOCH : DropReason.REFUSED);
+    /** H-17: the façade refused an Application's {@code Publish}, which its stub should have. */
+    private void sendDropped(final long commandSeq) {
+        droppedOut.wrapAndApplyHeader(out, 0, headerOut).commandSeq(commandSeq);
         send(ProxyProtocol.HEADER + droppedOut.encodedLength());
     }
 

@@ -189,6 +189,33 @@ class ClusterToolsTest {
 
     @Test
     @Order(10)
+    void loadTopologyRefusesToMoveAnInstanceToAnotherGateway() throws IOException {
+        final Run first = clusterctl(0, "load-topology", gatewayDocument("GW-T-A", 10, 9, 0).toString());
+        assertEquals(0, first.status(), first.output());
+
+        final Run again = clusterctl(0, "load-topology", gatewayDocument("GW-T-A", 10, 9, 0).toString());
+        assertEquals(0, again.status(), "a file loaded again changes nothing:\n" + again.output());
+
+        final Run moved = clusterctl(0, "load-topology", gatewayDocument("GW-T-A", 10, 12, 0).toString());
+        assertEquals(1, moved.status(), moved.output());
+        moved.assertContains("puts gatewayId 10 under gatewaySourceId 12, which the log registered under 9");
+        moved.assertContains("an instance's gateway are fixed (spec S-8)");
+    }
+
+    private static Path gatewayDocument(final String name, final int gatewayId, final int sourceId, final int rank)
+        throws IOException {
+        return Files.writeString(baseDir.resolve("gateway-" + sourceId + ".xml"), """
+            <topology xmlns="http://limitless.org/seqeron/topology/1">
+              <groups><group name="test" id="1"/></groups>
+              <gateways>
+                <gateway name="%s" id="%d" sourceId="%d" rank="%d" group="test"/>
+              </gateways>
+            </topology>
+            """.formatted(name, gatewayId, sourceId, rank));
+    }
+
+    @Test
+    @Order(11)
     void shutdownOnAFollowerDoesNothingAndOnTheLeaderStopsTheCluster() throws IOException {
         final int leader = cluster.awaitLeader();
         final int follower = (leader + 1) % ClusterProcesses.MEMBERS;
@@ -207,7 +234,7 @@ class ClusterToolsTest {
     }
 
     @Test
-    @Order(11)
+    @Order(12)
     void theLogPrinterListsItsSchemasAndDumpsAStoppedMembersArchive() throws IOException {
         final Run schemas = printer("--list-schemas");
         assertEquals(0, schemas.status());
@@ -234,7 +261,7 @@ class ClusterToolsTest {
     }
 
     @Test
-    @Order(12)
+    @Order(13)
     void theLogPrinterRefusesBadArguments() throws IOException {
         final Path archive = baseDir.resolve("archive-0");
         assertEquals(1, printer().status());

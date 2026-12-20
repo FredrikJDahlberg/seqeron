@@ -453,6 +453,7 @@ public sealed class Gateway : IDisposable
         private readonly SbeBuffer _view = new SbeBuffer();
         private readonly Frame.GatewayRegistered _gatewayRow = new Frame.GatewayRegistered();
         private readonly Frame.GatewayActive _gatewayActive = new Frame.GatewayActive();
+        private readonly Frame.GatewayStarted _gatewayStartedRow = new Frame.GatewayStarted();
         private readonly Frame.ConnectionOpened _connectionOpenedIn = new Frame.ConnectionOpened();
         private readonly Frame.SnapshotStarted _snapshotStarted = new Frame.SnapshotStarted();
         private readonly Frame.SnapshotEnd _snapshotEnd = new Frame.SnapshotEnd();
@@ -504,6 +505,18 @@ public sealed class Gateway : IDisposable
                         // S-6 refuses whatever this instance's session sends from here on, resends included.
                         g._session.DiscardUnconfirmed("gateway instance " + _gatewayActive.GatewayId +
                                                       " is designated");
+                    }
+                    break;
+                case SystemFrame.GatewayStarted:
+                    if (sequencedEvent.SourceSessionId == g._session.ClusterSessionId)
+                    {
+                        Wrap(sequencedEvent);
+                        _gatewayStartedRow.WrapForDecode(_view, 0, Frame.GatewayStarted.BlockLength,
+                                                         Frame.GatewayStarted.SchemaVersion);
+                        if (_gatewayStartedRow.GatewayId == g._lifecycle.GatewayId)
+                        {
+                            g._lifecycle.OnGatewayStarted();
+                        }
                     }
                     break;
                 case SystemFrame.SnapshotStarted:
@@ -581,6 +594,9 @@ public sealed class Gateway : IDisposable
         {
             return !_gateway._lifecycle.IsAnnounced;
         }
+
+        // What a gateway sends comes from its connections, not from the log: only it can send that again.
+        public bool ResendsLost => true;
 
         // The designated instance: a standby serves no one.
         public bool IsActing()

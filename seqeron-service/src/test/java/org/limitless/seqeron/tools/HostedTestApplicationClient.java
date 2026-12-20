@@ -53,7 +53,8 @@ import org.limitless.seqeron.sbe.probe.ProbeMarkerDecoder;
  * client.supportedFormats} (the formats it reads, comma-separated; its own by default), {@code client.noSnapshots} (attach
  * as a client with no snapshot listener, reading no format, and log any cut it is sent), {@code
  * client.hostTimeoutMs} (3000), {@code client.flood} (publish as fast as the window allows), {@code client.maxMarkers} (0: no limit; else
- * offer that many and go on counting), {@code
+ * offer that many and go on counting), {@code client.markerBase} (0: number this run's markers from it, so a restarted
+ * client's differ from its predecessor's; the state line counts as {@code new} the sequenced ones above it), {@code
  * client.ignoreWindow} (a control: do not keep H-5's window, so the host must close the attachment), {@code
  * client.badSeq} (0: the sixth marker's {@code commandSeq} is the next one plus this, which the host must fence: H-17).
  */
@@ -74,6 +75,7 @@ public final class HostedTestApplicationClient {
     private final boolean staleEpoch = Boolean.getBoolean("client.staleEpoch");
     private final boolean ghost = Boolean.getBoolean("client.ghost");
     private final long maxMarkers = Long.getLong("client.maxMarkers", 0);
+    private final long markerBase = Long.getLong("client.markerBase", 0);
     private final boolean flood = Boolean.getBoolean("client.flood");
     private final boolean ignoreWindow = Boolean.getBoolean("client.ignoreWindow");
     private final long badSeq = Long.getLong("client.badSeq", 0);
@@ -127,6 +129,7 @@ public final class HostedTestApplicationClient {
     private boolean fenced;
     private boolean staleSent;
     private long markerSeqNo;
+    private long newOwn;
     private long ownSequenced;
     private long lastOwn;
     private long cuts;
@@ -176,8 +179,8 @@ public final class HostedTestApplicationClient {
                     work++;
                 }
                 if (now >= nextStateNs) {
-                    log("state: %d marker(s), digest %016x, published %d, declined %d, own %d", markers, digest, markerSeqNo,
-                        declined, ownSequenced);
+                    log("state: %d marker(s), digest %016x, published %d, declined %d, own %d, new %d", markers, digest,
+                        markerSeqNo, declined, ownSequenced, newOwn);
                     nextStateNs = now + TimeUnit.SECONDS.toNanos(2);
                 }
                 if (hostLiveness.stale(now)) {
@@ -335,6 +338,9 @@ public final class HostedTestApplicationClient {
             }
             lastOwn = own;
             ownSequenced++;
+            if (own > markerBase) {
+                newOwn++;
+            }
         }
         markers++;
         digest = digest * 31 + clusterSeqNo;
@@ -391,7 +397,7 @@ public final class HostedTestApplicationClient {
      * It counts as published only once offered, since the host answers nothing for a command it drops (H-4).
      */
     private boolean publishMarker() {
-        final int length = marker.encodePayload(OWN_TAG | (markerSeqNo + 1), ClusterProbe.NO_FILLER);
+        final int length = marker.encodePayload(OWN_TAG | (markerBase + markerSeqNo + 1), ClusterProbe.NO_FILLER);
         final int messageLength = ProxyProtocol.HEADER + PublishEncoder.BLOCK_LENGTH + Integer.BYTES + length;
         if (!ignoreWindow && offeredBytes - counters.getCounterValue(retiredCounterId) + messageLength > commandWindow) {
             declined++;

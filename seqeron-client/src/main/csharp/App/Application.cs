@@ -14,8 +14,8 @@ namespace Org.Limitless.Seqeron.App;
 /// One replica of a co-located application — the kind of producer nothing elects. One runs per node, the topology's
 /// <c>&lt;applications&gt;</c> section names it, and <c>LeadershipChanged</c> already picks the replica that
 /// submits: this one publishes only while its own node leads. What that takes is behind it — the cluster session
-/// over the node's own <c>aeron:ipc</c>, the queue it follows, the leader gate, confirmed ingress across a failover,
-/// and the fences that say it may no longer act.
+/// over the node's own <c>aeron:ipc</c>, the queue it follows, the leader gate, confirmed ingress, and the fences
+/// that say it may no longer act.
 /// <para><b>Off the cluster</b> (<see cref="ApplicationOptions.OffCluster"/>), on a gateway host, it is the one
 /// instance rather than one of three: its gate opens once caught up, whoever leads, and it submits over UDP, never
 /// over a member's <c>aeron:ipc</c>. Nothing stops a second instance publishing too; an application that needs a
@@ -24,6 +24,11 @@ namespace Org.Limitless.Seqeron.App;
 /// payloads it submits. Every replica reads the same ordered stream and so holds the same state, which is what makes
 /// <see cref="OutstandingWork{TWork}"/> — fed that same stream — the way work survives the gate closing under
 /// it.</para>
+/// <para><b>What an election loses is dropped, never resent</b>, whatever <c>Publish</c> returned for it, and so is what
+/// a lost cluster session had not placed on the log. So derive every payload from the log, unsolicited ones included:
+/// hold each in <see cref="OutstandingWork{TWork}"/> under the <c>clusterSeqNo</c> of what calls for it, or compute on
+/// every opening of the gate what the log still lacks. Whichever replica leads next then submits what is missing, once. A
+/// payload that exists only in this process belongs on a <see cref="Gateway"/>, which does resend.</para>
 /// <para><b>Snapshots</b>: given an <see cref="ISnapshotListener"/> and a topology row with
 /// <c>snapshot="true"</c>, every replica serializes its state at each round's cut into its own directory, and the
 /// one whose gate is open then submits the round's <c>SnapshotEnd</c>. A replica whose snapshot differs from the one
@@ -46,6 +51,10 @@ public sealed class Application : IDisposable
 
     private readonly Session _session;
     private readonly LeaderGate _gate;
+    private readonly ApplicationBinding _binding;
+    private readonly UnsafeBuffer _startedBody = new UnsafeBuffer(new byte[Frame.ApplicationStarted.BlockLength]);
+    private readonly SbeBuffer _startedView = new SbeBuffer();
+    private readonly Frame.ApplicationStarted _startedEncoder = new Frame.ApplicationStarted();
     private readonly IApplicationListener _listener;
     private readonly SnapshotTaker _snapshots;
     private readonly SnapshotFrames _snapshotFrames;
@@ -92,6 +101,8 @@ public sealed class Application : IDisposable
         _ingressEndpoints = options.IngressEndpoints;
         _stagingBuffer = new UnsafeBuffer(_staging);
         _gate = new LeaderGate(options.MemberId, options.OffCluster);
+        _binding = new ApplicationBinding(options.MemberId, options.OffCluster);
+        SbeBuffers.Wrap(_startedView, _startedBody, 0, _startedBody.Capacity);
         SnapshotStore store = options.Snapshots == null ? null : new SnapshotStore(options.Snapshots.Directory);
         _snapshots = new SnapshotTaker(options.Snapshots?.Listener, store, KeepAlive);
         _session = new Session(options.ClientId, options.Tuning.PendingCapacity, options.Tuning.QueueStallTimeoutMs,
@@ -138,10 +149,25 @@ public sealed class Application : IDisposable
             return work;
         }
         // Shut while a lost session is replaced: a reply sent meanwhile may not land, so the next opening redispatches.
+        // It opens only once this replica's ApplicationStarted is on the queue (S-10), and nothing it sent is unseen.
+        long clusterSession = _session.ClusterSessionId;
+        long term = _session.LeadershipTermId;
+        bool live = _session.IsCaughtUp && _session.HasSession;
+        if (!_gate.IsOpen && !_session.HasPending &&
+            _binding.ShouldStart(live && (_offCluster || _session.CurrentLeaderMemberId == _memberId), clusterSession,
+                                 term))
+        {
+            work += SendStarted(clusterSession, term);
+        }
         LeaderGate.Transition transition =
-            _gate.Update(_session.IsCaughtUp && _session.HasSession, _session.CurrentLeaderMemberId);
+            _gate.Update(_binding.MayOpen(live, _gate.IsOpen, _session.HasPending, clusterSession, term),
+                         _session.CurrentLeaderMemberId);
         if (transition != LeaderGate.Transition.None)
         {
+            if (transition == LeaderGate.Transition.Opened)
+            {
+                _snapshots.OnGateOpened();
+            }
             _listener.OnLeadershipChanged(transition == LeaderGate.Transition.Opened);
             work++;
         }
@@ -167,8 +193,9 @@ public sealed class Application : IDisposable
     /// <param name="payload">the buffer holding the payload's bytes, its own <c>MessageHeader</c> included</param>
     /// <param name="offset">where they start in <paramref name="payload"/></param>
     /// <param name="length">how many there are</param>
-    /// <returns><c>Published</c>; <c>Declined</c>, nothing placed, to retry from the duty cycle, while the gate is
-    /// shut, ingress is held behind a failover's resend, confirmed ingress is full, or the session is lost or being
+    /// <returns><c>Published</c>, on its way to the log: an election can still lose it, which closes the gate and
+    /// leaves it to the state to submit again; <c>Declined</c>, nothing placed, to retry from the duty cycle, while the gate is shut,
+    /// ingress is held until an election's losses are known, confirmed ingress is full, or the session is lost or being
     /// replaced, or cluster ingress is back-pressured or electing a leader; <c>Refused</c>, permanently. Never
     /// blocks.</returns>
     public Publish Publish(int payloadId, IDirectBuffer payload, int offset, int length)
@@ -263,6 +290,22 @@ public sealed class Application : IDisposable
         _session.KeepAlive();
     }
 
+    // Submits this replica's ApplicationStarted, which binds its session to the application once sequenced.
+    private int SendStarted(long clusterSession, long term)
+    {
+        _startedEncoder.WrapForEncode(_startedView, 0);
+        _startedEncoder.ApplicationSourceId = _sourceId;
+        _startedEncoder.MemberId = _offCluster ? -1 : _memberId;
+        _startedEncoder.LeadershipTermId = term;
+        if (_session.PublishSystem(_sourceId, NoConnection, SystemFrame.ApplicationStarted, _startedBody,
+                                   Frame.ApplicationStarted.BlockLength) != Protocol.Publish.Published)
+        {
+            return 0;
+        }
+        _binding.OnStartSent(clusterSession);
+        return 1;
+    }
+
     // A shut gate declines rather than submits: only the leading replica's copy of the work is the one sent.
     private Publish Submit(int frameSourceId, int connectionId, ushort groupMask, int payloadId, IDirectBuffer payload,
                            int offset, int length)
@@ -301,6 +344,7 @@ public sealed class Application : IDisposable
         private readonly Application _app;
         private readonly SbeBuffer _view = new SbeBuffer();
         private readonly Frame.ApplicationRegistered _row = new Frame.ApplicationRegistered();
+        private readonly Frame.ApplicationStarted _applicationStarted = new Frame.ApplicationStarted();
         private readonly Frame.SnapshotStarted _started = new Frame.SnapshotStarted();
         private readonly Frame.SnapshotEnd _end = new Frame.SnapshotEnd();
 
@@ -323,6 +367,20 @@ public sealed class Application : IDisposable
                     if (_row.ApplicationSourceId == _app._sourceId)
                     {
                         _app._snapshots.SetParticipating(_row.Snapshot == 1);
+                    }
+                    break;
+                case SystemFrame.ApplicationStarted:
+                    Wrap(sequencedEvent);
+                    _applicationStarted.WrapForDecode(_view, 0, Frame.ApplicationStarted.BlockLength,
+                                                      Frame.MessageHeader.SbeSchemaVersion);
+                    if (_applicationStarted.ApplicationSourceId == _app._sourceId &&
+                        _app._binding.OnApplicationStarted(sequencedEvent.SourceSessionId,
+                                                           _applicationStarted.LeadershipTermId,
+                                                           _app._session.ClusterSessionId))
+                    {
+                        _app._session.DiscardUnconfirmed("cluster session " + sequencedEvent.SourceSessionId +
+                                                         " took application " + _app._sourceId + " at clusterSeqNo " +
+                                                         sequencedEvent.ClusterSeqNo);
                     }
                     break;
                 case SystemFrame.SnapshotStarted:
@@ -365,6 +423,7 @@ public sealed class Application : IDisposable
         public void OnLeadershipChanged()
         {
             _app._gate.OnLeadershipChanged();
+            _app._binding.OnLeadershipChanged(_app._session.LeadershipTermId, _app._session.CurrentLeaderMemberId);
             if (!_app._offCluster && _app._session.CurrentLeaderMemberId != _app._memberId)
             {
                 _app._snapshots.StopPublishing();
@@ -413,6 +472,9 @@ public sealed class Application : IDisposable
         {
             return _app._offCluster || _app._session.CurrentLeaderMemberId == _app._memberId;
         }
+
+        // Every replica holds the same state, so whichever leads next sends what is missing; a resend could double it.
+        public bool ResendsLost => false;
 
         private void Wrap(SequencedEvent sequencedEvent)
         {

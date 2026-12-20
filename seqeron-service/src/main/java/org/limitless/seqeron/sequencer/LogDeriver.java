@@ -43,14 +43,17 @@ public final class LogDeriver {
      */
     private final LongHashSet openSessions = new LongHashSet();
 
+    private final EntryFrames entryFrames;
     private final Sequencer sequencer;
 
     /**
      * @param memberId the member whose log this reads, for the log lines only
-     * @param sink     receives every frame of every queue, in {@code clusterSeqNo} order
+     * @param sink     receives every frame of every queue, in {@code clusterSeqNo} order, each entry's once the entry
+     *                 completes
      */
     public LogDeriver(final int memberId, final Sequencer.FrameSink sink) {
-        this.sequencer = new Sequencer(memberId, sink, false);
+        this.entryFrames = new EntryFrames(sink);
+        this.sequencer = new Sequencer(memberId, entryFrames, false);
     }
 
     /**
@@ -115,6 +118,7 @@ public final class LogDeriver {
         if (reemitMarker) {
             sequencer.reemitMarker();
         }
+        entryFrames.flush();
     }
 
     /** Hands over the topology rows a restored state holds, which the log no longer replays. */
@@ -129,13 +133,24 @@ public final class LogDeriver {
 
     /**
      * Applies one log entry, reassembled if it was fragmented. An entry of another schema or an unknown template is
-     * skipped, as the service container skips it.
+     * skipped, as the service container skips it. Its frames reach the sink once it completes, and none of them if it
+     * throws.
      *
      * @param buffer holding the entry
      * @param offset of the entry's {@code MessageHeader}
      * @param length of the entry
      */
     public void onLogEntry(final DirectBuffer buffer, final int offset, final int length) {
+        try {
+            apply(buffer, offset, length);
+        } catch (final Throwable ex) {
+            entryFrames.discard();
+            throw ex;
+        }
+        entryFrames.flush();
+    }
+
+    private void apply(final DirectBuffer buffer, final int offset, final int length) {
         header.wrap(buffer, offset);
         if (header.schemaId() != MessageHeaderDecoder.SCHEMA_ID) {
             return;
@@ -184,6 +199,60 @@ public final class LogDeriver {
         }
         default -> {
         }
+        }
+    }
+
+    /**
+     * Holds the frames of the entry being applied until {@link #flush}, so that an entry that throws publishes none of
+     * them (doc/records/plans/open-issues-plan.md, 2.2).
+     */
+    static final class EntryFrames implements Sequencer.FrameSink {
+        /** Each held frame's prefix: its {@code groupId} and length. */
+        private static final int PREFIX = 2 * Integer.BYTES;
+
+        private final Sequencer.FrameSink sink;
+        private final ExpandableArrayBuffer frames = new ExpandableArrayBuffer(4096);
+        private final UnsafeBuffer frame = new UnsafeBuffer(0, 0);
+        private int[] activated;
+        private int end;
+
+        EntryFrames(final Sequencer.FrameSink sink) {
+            this.sink = sink;
+        }
+
+        @Override
+        public void activate(final int[] groupIds) {
+            activated = groupIds;
+        }
+
+        @Override
+        public void publish(final int groupId, final DirectBuffer buffer, final int length) {
+            frames.putInt(end, groupId);
+            frames.putInt(end + Integer.BYTES, length);
+            frames.putBytes(end + PREFIX, buffer, 0, length);
+            end += PREFIX + length;
+        }
+
+        /** Hands on what it holds, in the order it was given. */
+        void flush() {
+            final int[] groupIds = activated;
+            final int frameEnd = end;
+            discard();
+            if (groupIds != null) {
+                sink.activate(groupIds);
+            }
+            for (int offset = 0; offset < frameEnd;) {
+                final int length = frames.getInt(offset + Integer.BYTES);
+                frame.wrap(frames, offset + PREFIX, length);
+                sink.publish(frames.getInt(offset), frame, length);
+                offset += PREFIX + length;
+            }
+        }
+
+        /** Drops what it holds. */
+        void discard() {
+            activated = null;
+            end = 0;
         }
     }
 }

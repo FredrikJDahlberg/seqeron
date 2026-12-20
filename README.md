@@ -43,10 +43,10 @@ Features
   The cost is one queue write per group a message reaches, and on a gateway host one archive write per queue it
   relays.
 - **Fault tolerance.** The cluster runs one to seven members, three or five in practice, survives the loss of a
-  minority of them, and a new leader resumes at
-  the next `clusterSeqNo`. Producers confirm their messages on the stream and resend what a failover lost, so
-  each is sequenced exactly once, in order. Edge producers run as active/hot-standby pairs that the cluster
-  elects and hands over, and a member that can no longer record its history stops rather than keep a gap.
+  minority of them, and a new leader resumes at the next `clusterSeqNo`. Producers confirm their messages on the
+  stream, and what a failover lost is sent again, by the gateway that sent it or by the next leader's application
+  replica from its state, so each is sequenced exactly once. Edge producers run as active/hot-standby pairs that the
+  cluster elects and hands over, and a member that can no longer record its history stops rather than keep a gap.
 - **Determinism.** Every decision the cluster makes is a function of the log alone: the order, the clock,
   gateway promotions, connection lifecycle and snapshot rounds are all sequenced messages, byte-identical on
   every member. Any replica that applies the log reaches the same state, with nothing to ask anyone else.

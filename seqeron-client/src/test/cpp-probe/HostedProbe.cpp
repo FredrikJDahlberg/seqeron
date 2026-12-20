@@ -2,11 +2,15 @@
 // the probe's state, a count of the markers sequenced under its source and a digest of their clusterSeqNos, for the
 // prototype host to snapshot. HostedCppStubTest drives it against a cluster and the host; nothing else runs it.
 //
-//   hosted_probe --aeron-dir D [--source-id 16] [--interval-ms 100] [--flood 1] [--max-markers N]
+//   hosted_probe --aeron-dir D [--source-id 16] [--interval-ms 100 | --interval-us 100000] [--flood 1] [--max-markers N]
 //                [--host-timeout-ms 3000] [--host-name hosted] [--check-refusals 1] [--stall-cut-no N] [--slow-cut-ms
 //                N]
 //                [--corrupt-record 1] [--check-groups 1] [--reply-every N] [--format-version 1]
 //                [--supported-formats 1,2] [--no-snapshots 1] [--abandon-cuts 1] [--records N --record-ms M]
+//                [--resume 1]
+//
+// With --resume it derives its markers from the log, as an application must (A-10): each opening of the gate goes on
+// after the last one sequenced, whichever run or replica sent that. Without it, one lost at an edge stays lost.
 //
 // Exits 70 when fenced or the host is lost, 78 when the attach is refused and 3 when it times out, as the Java client.
 // SIGUSR1 detaches it (H-9) and it exits 0.
@@ -80,7 +84,7 @@ class Probe final : public app::SnapshotListener
     Probe(const std::int32_t sourceId, const std::int64_t stallCutNo, const std::int64_t slowCutMs,
           const bool corruptRecord, const std::int64_t replyEvery, const std::uint32_t formatVersion,
           std::vector<std::uint32_t> supportedFormats, const bool abandonCuts, const std::int64_t records,
-          const std::int64_t recordMs) :
+          const std::int64_t recordMs, const bool resume) :
       m_sourceId{ sourceId },
       m_replyEvery{ replyEvery },
       m_stallCutNo{ stallCutNo },
@@ -90,9 +94,10 @@ class Probe final : public app::SnapshotListener
       m_supportedFormats{ std::move(supportedFormats) },
       m_abandonCuts{ abandonCuts },
       m_records{ records },
-      m_recordMs{ recordMs }
+      m_recordMs{ recordMs },
+      m_resume{ resume }
     {
-        m_salt = ((nowNs() / 1'000'000'000LL) & 0xFFFF) << SALT_SHIFT;
+        m_salt = resume ? 0 : ((nowNs() / 1'000'000'000LL) & 0xFFFF) << SALT_SHIFT;
         const std::array<std::uint16_t, 4> header{ 8, PROBE_MARKER_TEMPLATE_ID, PROBE_SCHEMA_ID, 0 };
         std::memcpy(m_marker.data(), header.data(), sizeof header);
     }
@@ -100,6 +105,10 @@ class Probe final : public app::SnapshotListener
     void onLeadershipChanged(const bool leading)
     {
         log(leading ? "now leading - submitting markers" : "not leading - silent");
+        if (leading && m_resume)
+        {
+            m_published = m_lastOwn;
+        }
     }
 
     void onClusterHeartbeat(const std::int64_t clusterTimeNs, std::int64_t)
@@ -193,15 +202,15 @@ class Probe final : public app::SnapshotListener
         m_published++;
     }
 
-    void state(const std::int64_t declined, const std::size_t retained) const
+    void state(const std::int64_t declined) const
     {
         log("state: %llu marker(s), digest %016llx, published %lld, declined %lld, own %lld, replied %lld, "
-            "replies %lld, bad %lld, dropped %lld, retained %zu",
+            "replies %lld, bad %lld, dropped %lld",
             static_cast<unsigned long long>(m_markers), static_cast<unsigned long long>(m_digest),
             static_cast<long long>(m_published), static_cast<long long>(declined),
             static_cast<long long>(m_ownSequenced), static_cast<long long>(m_replied),
             static_cast<long long>(m_repliesSequenced), static_cast<long long>(m_badReplies),
-            static_cast<long long>(m_replyDropped), retained);
+            static_cast<long long>(m_replyDropped));
     }
 
     // Answers the sequenced markers waiting for a reply, each with the ReplyAddress it was sequenced under.
@@ -301,6 +310,12 @@ class Probe final : public app::SnapshotListener
         {
             std::memcpy(&m_markers, record.data(), sizeof m_markers);
             std::memcpy(&m_digest, record.data() + sizeof m_markers, sizeof m_digest);
+            if (m_resume)
+            {
+                // Every marker is one of the resumed series, so their count is the last one's number.
+                m_lastOwn = static_cast<std::int64_t>(m_markers);
+                m_ownSequenced = m_lastOwn;
+            }
         }
         log("restored record %d (format %u): %llu marker(s), digest %016llx", recordIndex, formatVersion,
             static_cast<unsigned long long>(m_markers), static_cast<unsigned long long>(m_digest));
@@ -338,6 +353,7 @@ class Probe final : public app::SnapshotListener
     bool m_abandonCuts;
     std::int64_t m_records;
     std::int64_t m_recordMs;
+    bool m_resume;
     std::function<void()> m_keepAlive = [] {};
     std::int64_t m_cuts = 0;
     std::int64_t m_clusterTimeNs = 0;
@@ -399,7 +415,7 @@ int main(const int argc, char** argv)
 {
     const Options options(argc - 1, argv + 1);
     const auto sourceId = static_cast<std::int32_t>(options.integer("source-id", 16));
-    const std::int64_t intervalNs = options.integer("interval-ms", 100) * 1'000'000LL;
+    const std::int64_t intervalNs = options.integer("interval-us", options.integer("interval-ms", 100) * 1000) * 1000LL;
     const bool flood = options.integer("flood", 0) != 0;
     const std::int64_t maxMarkers = options.integer("max-markers", 0);
     bool checkRefusals = options.integer("check-refusals", 0) != 0;
@@ -419,7 +435,8 @@ int main(const int argc, char** argv)
                  options.integers("supported-formats"),
                  options.integer("abandon-cuts", 0) != 0,
                  options.integer("records", 1),
-                 options.integer("record-ms", 0) };
+                 options.integer("record-ms", 0),
+                 options.integer("resume", 0) != 0 };
     const std::int64_t hostTimeoutMs = options.integer("host-timeout-ms", 3000);
     hosted::Application<Probe> application{
         { .sourceId = sourceId,
@@ -477,7 +494,7 @@ int main(const int argc, char** argv)
         }
         if (now >= nextStateNs)
         {
-            probe.state(application.windowDeclines(), application.retainedCount());
+            probe.state(application.windowDeclines());
             nextStateNs = now + 2'000'000'000LL;
         }
         idle.idle(work);

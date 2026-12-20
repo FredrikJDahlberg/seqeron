@@ -8,6 +8,7 @@
 
 // Generated SBE C++ codecs from sbe-frame.xml (via GenerateFrameSbeCodecs)
 #include "org_limitless_seqeron_sbe_frame/ApplicationRegistered.h"
+#include "org_limitless_seqeron_sbe_frame/ApplicationStarted.h"
 #include "org_limitless_seqeron_sbe_frame/ClusterHeartbeat.h"
 #include "org_limitless_seqeron_sbe_frame/ClusterStarted.h"
 #include "org_limitless_seqeron_sbe_frame/ClusterStopped.h"
@@ -111,6 +112,7 @@ inline constexpr std::uint16_t SNAPSHOT_POLICY_REGISTERED = sbe::frame::Snapshot
 inline constexpr std::uint16_t SNAPSHOT_STARTED = 30; // synthesis-only
 inline constexpr std::uint16_t SESSION_CLOSED = 31;   // synthesis-only
 inline constexpr std::uint16_t GROUPS_REGISTERED = sbe::frame::GroupsRegistered::sbeTemplateId();
+inline constexpr std::uint16_t APPLICATION_STARTED = sbe::frame::ApplicationStarted::sbeTemplateId();
 
 // ingressBlockLength's answer for a systemEventType that may not be submitted.
 inline constexpr std::int32_t NOT_INGRESS_LEGAL = -1;
@@ -152,6 +154,8 @@ constexpr std::int32_t ingressBlockLength(const std::uint16_t systemEventType)
             return sbe::frame::SnapshotPolicyRegistered::sbeBlockLength();
         case GROUPS_REGISTERED:
             return sbe::frame::GroupsRegistered::sbeBlockLength();
+        case APPLICATION_STARTED:
+            return sbe::frame::ApplicationStarted::sbeBlockLength();
         default:
             return NOT_INGRESS_LEGAL;
     }

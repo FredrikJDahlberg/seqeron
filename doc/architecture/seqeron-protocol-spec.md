@@ -262,8 +262,8 @@ producer takes its id by adding a row.
 | 19 | `seqeron-examples` `SnapshotApp` (C#) | application |
 
 Gateways are listed by `GatewayRegistered.gatewaySourceId`, applications by
-`ApplicationRegistered.applicationSourceId`. **S-6** checks gateways only. No list row may claim
-`clusterctl`'s id.
+`ApplicationRegistered.applicationSourceId`. **S-6** checks gateways, and **S-10** binds applications. No list
+row may claim `clusterctl`'s id.
 
 > **S-6.** For an ingress frame (§9.2 condition 10):
 >
@@ -291,6 +291,24 @@ Cases 1 and 3 make the log the judge of which instance acts. An operator request
 timeout designates a sibling while the old instance's session stays open, and that instance serves until
 it reads the `GatewayActive`; nothing it sends after that frame is sequenced. Its effects outside the
 log, such as its external connections, are still its own to stop.
+
+Nothing elects an application replica, so the log judges which may act by binding a session instead.
+
+> **S-10.** For an ingress frame (§9.2 condition 10):
+>
+> 1. `ApplicationStarted`: `applicationSourceId` MUST name an application row and equal `header.sourceId`;
+>    `leadershipTermId` MUST equal the term of the latest `LeadershipChanged`; and `memberId` MUST name that
+>    term's leader, or be −1 for a replica that runs on no member.
+> 2. Any other frame on a session an `ApplicationStarted` bound: no later `ApplicationStarted` for that
+>    application may have bound another session.
+>
+> `ApplicationStarted` creates the binding, and a later one for the same application moves it to its own
+> session; case 2 refuses the earlier session until it closes. A replaced session may bind again with an
+> `ApplicationStarted` of its own. The closing of the bound session removes the binding. A session no
+> `ApplicationStarted` bound is not checked: a reply carries its requester's `sourceId`, which proves nothing.
+
+A replica submits its `ApplicationStarted` before it acts, and acts once its queue shows it (**A-10**): by then
+everything the application's earlier sessions will ever have sequenced is behind it.
 
 ## 6. `payloadId`
 
@@ -450,7 +468,7 @@ on one cluster session:
    `groupId`, the default queue, before it publishes anything else, and stops if it does not: the file's
    groups differ from the active ones, or another load holds the topology session.
 3. It reads that queue up to its `GroupsRegistered` and stops if a row's source was registered there
-   with another `groupId` (**S-8**). Every queue carries every system frame from activation on, and no
+   with another `groupId`, or its `gatewayId` with another `gatewaySourceId` (**S-8**). Every queue carries every system frame from activation on, and no
    row precedes activation (§9.2 condition 13), so the queue holds every earlier row, and **S-9** keeps
    any other from following.
 4. It publishes the gateway rows as one contiguous run in file order, with `remaining` counting down to
@@ -492,6 +510,7 @@ of their own.
 | `SnapshotStarted` | 30 | template 107 | no | no (encodes only) |
 | `SessionClosed` | 31 | template 108 | no | no (encodes only) |
 | `GroupsRegistered` | 32 | payload | yes (`clusterctl load-topology`) | yes: the group table; the first activates the groups (§7.4); opens the topology session (**S-9**) |
+| `ApplicationStarted` | 33 | payload | yes (application replica) | yes: binds session to `applicationSourceId` (**S-10**) |
 
 A submitted event's `systemEventType` equals its payload's SBE template id. The five synthesized frames
 also carry their `systemEventType` (5, 16, 18, 30, 31), redundantly with the template id, so that offset 16
@@ -761,11 +780,14 @@ that a gateway's `connectionData` reaches every group.
 >    equals it is sequenced and changes nothing, so a topology file loaded again is accepted;
 > 3. a `GatewayRegistered` or `ApplicationRegistered` whose `groupId` is not an active group;
 > 4. a `GatewayRegistered` or `ApplicationRegistered` whose `gatewaySourceId` or `applicationSourceId`
->    an earlier sequenced row registered with another `groupId`.
+>    an earlier sequenced row registered with another `groupId`;
+> 5. a `GatewayRegistered` whose `gatewayId` an earlier sequenced row registered with another
+>    `gatewaySourceId`.
 
 A bit therefore never changes meaning. A group cannot be added, removed or renamed on an existing
 archive (§11), and a source cannot move to another group: its instances' state and snapshot files
-derive from the queue they read (**A-8**). A producer's masks stay valid for its life. A restarting node
+derive from the queue they read (**A-8**). Nor can an instance move to another gateway: its session binding
+and its gateway's designation are keyed on the pair. A producer's masks stay valid for its life. A restarting node
 replays the log from `clusterSeqNo` 1 and activates the groups at the same frame as before, and its
 replayer derives their history again.
 
@@ -780,7 +802,7 @@ protocol between a host and its client (§17).
 
 | file | schema id | contains | change policy (§11) |
 | --- | --- | --- | --- |
-| `sbe-frame.xml` | 210 | the nine top-level templates, the four header composites, `messageHeader`, `varDataEncoding`, and the thirteen submitted system payloads | envelopes frozen; system events changeable under **V-3** |
+| `sbe-frame.xml` | 210 | the nine top-level templates, the four header composites, `messageHeader`, `varDataEncoding`, and the fourteen submitted system payloads | envelopes frozen; system events changeable under **V-3** |
 | `sbe-replay.xml` | 212 | the eight replay control messages (§10) | changed in place, no version bump |
 | `sbe-hosted.xml` | 218 | the hosted façade's messages (§17.3) | changed in place, `protocolVersion` raised (§17.7) |
 
@@ -834,7 +856,7 @@ order (each establishes what the next may read). It MUST NOT throw (§9.4).
 | 7 | `Unsequenced` and `payloadId` is 0 or 1 |
 | 8 | `UnsequencedSystem` and `systemEventType` is not an allocated, ingress-legal value |
 | 9 | `UnsequencedSystem` and the payload is shorter than that event's compiled `BLOCK_LENGTH` |
-| 10 | the frame fails **S-6** |
+| 10 | the frame fails **S-6** or **S-10** |
 | 11 | `UnsequencedSystem` carrying a `GroupsRegistered`, `GatewayRegistered`, `ApplicationRegistered`, `PayloadIdRegistered` or `SnapshotPolicyRegistered` that **S-8** or **S-9** refuses |
 | 12 | `UnsequencedSystem` and `groupMask != 0` |
 | 13 | no group is active, and the frame is not a `GroupsRegistered` (§7.4) |
@@ -1096,6 +1118,13 @@ so there is nothing to stay compatible with.
   Aeron's `appVersion`, is raised by every such change, and a node started on a log or snapshot of another
   major stops with "incompatible version" rather than sequence a different history (`doc/operations/ops.md`).
 
+  A change that alters output only from a log entry on which the build it replaces threw in the `Sequencer`,
+  and so stopped every node fatally ([`fault-tolerance.md`](fault-tolerance.md) §1.6), is exempt, and needs neither
+  a raise nor a purge. The service and every derivation run the `Sequencer`, so none applied that entry or a later
+  one, and none published a frame of it, since a derivation hands on an entry's frames only once the entry
+  completes. No history that was read changes. A throw in code only the service runs does not qualify: the
+  derivations completed that entry and published it. Review enforces the exemption, as it enforces the raise.
+
 ## 12. Limits
 
 The protocol's fixed sizes and timings. They are compiled into every implementation, never configured.
@@ -1210,7 +1239,7 @@ and runs in under a second. The payload fixture is seqeron's own.
 | --- | --- | --- |
 | 1 | **Copy fidelity.** A sequenced `Unsequenced` carries a byte-identical payload and an unchanged `payloadId`, for payloads of 0 bytes, 1 byte and `MAX_PAYLOAD_LENGTH` | §5 |
 | 2 | **Prefix property.** Bytes 0–19 of each unsequenced composite equal those of its sequenced counterpart for the same values, offsets 16 and 18 included; the two families' composites are byte-identical; encoded lengths are 20 and 44 | **F-3** |
-| 3 | **System frames round-trip.** Each of the thirteen submitted events, wrapped as `UnsequencedSystem` and sequenced, keeps a byte-identical payload and its `systemEventType`; `ConnectionOpened` with empty, short and maximum-length `connectionData`. Each synthesized template, encoded by the sequencer, has the right template id, inline fields and `systemEventType` | §7 |
+| 3 | **System frames round-trip.** Each of the fourteen submitted events, wrapped as `UnsequencedSystem` and sequenced, keeps a byte-identical payload and its `systemEventType`; `ConnectionOpened` with empty, short and maximum-length `connectionData`. Each synthesized template, encoded by the sequencer, has the right template id, inline fields and `systemEventType` | §7 |
 | 4 | **Rejection table.** One case per §9.2 condition; each asserts the frame was not sequenced, nothing was emitted, `clusterSeqNo` did not move and the rejection counter rose by exactly 1. Cases: over `MAX_INGRESS_LENGTH` and under 30 (1); wrong `schemaId`, non-zero `version` (2); a non-ingress template, including each synthesized one (3); `blockLength` below and above 20 on both ingress templates (4); length prefix past the frame end, short of it, and 65535 (5); `sourceId` −1 (6); `payloadId` 0 and 1 (7); an unallocated `systemEventType`, the retired 27 and each synthesized one (8); a `GatewayStarted`, `SnapshotEnd`, `GroupsRegistered` or `ApplicationRegistered` payload one byte short of its block (9); **S-6**'s cases (10); **S-8**'s and **S-9**'s cases (11); a system frame with `groupMask` 1 (12); a `ClusterStarted`, a `SnapshotRequested`, a `ConnectionOpened` and an application frame before activation (13); an application frame with `groupMask` 0, one setting the bit of a group the table does not name, and one on a bound gateway session without that gateway's bit (14) | **S-4**, **S-5**, **S-7** |
 | 4a | **Rejection denies nothing and repeats identically.** Two rejections under one `payloadId` each increment the counter and emit nothing; a well-formed frame with that `payloadId` afterwards is accepted unchanged | **S-7**, **C-2** |
 | 4b | **The producer refuses before sending.** A payload of exactly `MAX_PAYLOAD_LENGTH` is published; one byte longer is refused with nothing offered to the transport, distinguishably from back-pressure, and the next well-formed publish succeeds. Uses an in-memory transport seam | **T-3**, §12 |
@@ -1244,7 +1273,7 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
 - **A-1. Leader-only work is gated.** A co-located replica MUST perform a leader-only side effect only
   while it is caught up and its own member is leader. Every applied `LeadershipChanged` closes the gate,
   including one that names the same member again, because a reply sent during that election may have
-  been lost with it. (`LeaderGate`)
+  been lost with it, and it opens again only as **A-10** allows. (`LeaderGate`)
 - **A-2. Leader-only work is tracked as outstanding.** A request is outstanding on every replica from
   its sequenced request until its sequenced reply. The leader MUST dispatch every outstanding request not
   yet dispatched since its gate opened, in `clusterSeqNo` order. A failed reply offer MUST release that
@@ -1263,16 +1292,18 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   lost to an election, which the term bounds. If the producer sees an own frame that differs from its oldest pending one,
   per-session order no longer holds (usually because the sequencer rejected a frame, S-7), and the
   producer MUST fence. (`PendingSends`)
-- **A-5. Lost frames are resent before anything new.** From the first sign of a newer term (egress
+- **A-5. Lost frames are resent, or dropped, before anything new.** From the first sign of a newer term (egress
   `NewLeader` or the queue's `LeadershipChanged`, whichever comes first) until every older pending frame
-  has been seen or resent, the producer MUST NOT place a new frame. This includes a send already
+  has been seen, resent or dropped, the producer MUST NOT place a new frame. This includes a send already
   retrying through the election: the sender learns of the new leader inside that retry, abandons the
   send and reports it not placed, with the session still open (`setIngressHold`, in both
   `ClusterStreamSender`s). The same holds from the replacement of a session until every frame pending
-  on the old one has been seen or resent, since only the queue settles them. Lost frames MUST be resent
+  on the old one has been seen, resent or dropped, since only the queue settles them. A producer whose messages exist
+  nowhere else, a gateway instance or a tool, MUST resend lost frames
   oldest first, once the sender stamps a term the queue has reached, on a session the queue has not shown
   closed. A frame already in the log is never pending after it appears on the queue, so a resend
-  creates no duplicate. (`PendingSends`)
+  creates no duplicate. An application replica MUST drop them instead (**A-10**). Only a lost frame may be dropped: one
+  stamped with the new term may still arrive. (`PendingSends`)
 - **A-6. Snapshot records are deterministic.** Every instance of a source MUST serialize the same state at
   a round's cut to the same records, byte for byte: no hash-map iteration order, no local time, no node
   identity. The header the façade writes is part of the records, and is identical on every instance by
@@ -1295,17 +1326,48 @@ concern sources that take part in snapshot rounds (§7.3, `doc/architecture/snap
   changes (**S-8**), so one resolution holds for the producer's life and the hot path carries a mask
   resolved once. The publish path MUST
   itself add the producer's own group's bit to every frame: a frame missing from its own queue is
-  counted lost and resent (**A-4**, **A-5**), and the resend duplicates it on every other queue it
+  counted lost and sent again (**A-4**, **A-5**, **A-10**), which duplicates it on every other queue it
   reached under a new `clusterSeqNo`, which **A-3** cannot drop. A reply carries its request's `groupMask`, which already
   names the requester's group and the replier's, so every group that saw the request, and holds it
   outstanding, sees its reply (**A-2**). The façades resolve the names they are built with, and hand
   the table to the producer's listener once, before the publish gate opens, as an immutable
   `GroupDirectory`: names to masks and `groupId` to name. (`Application`, `Gateway`)
 
+- **A-10. An application replica binds its session before it acts.** Before its gate opens, and with nothing
+  pending, a replica MUST submit an `ApplicationStarted` naming its application, its member (−1 off the
+  cluster) and the term of its queue's latest `LeadershipChanged`, and MUST open its gate only once its queue
+  shows that frame from its own session (**S-10**). Every frame the application's earlier sessions will ever
+  have sequenced is then behind it, so A-2 dispatches nothing they answered. A gate that closes of itself, the
+  replica having lost its place on the queue, needs no new one, but MUST NOT reopen while a frame of the replica's own
+  is pending, or A-2 would dispatch again a request whose reply is in flight. An `ApplicationStarted` still
+  pending at a `LeadershipChanged`, or lost, is dropped rather than resent, since it names its term; the replica
+  submits another. A replica that sees another session's `ApplicationStarted` after its own MUST drop what it
+  has pending, which **S-10** refuses, and MUST NOT submit another until a later term makes its own member
+  leader, or, off the cluster, until it restarts. (`ApplicationBinding`, `PendingSends`)
+
+  **A replica resends nothing.** Its lost frames (**A-4**) are dropped, logged as a count, whichever replica leads next,
+  itself included. Every replica holds the state that called for them, so the next to open its gate sends what the log
+  lacks: a reply by **A-2**, and anything else by the same rule. An application therefore MUST derive every payload it
+  publishes from the log, unsolicited ones included, and at each opening of its gate MUST submit what that state calls
+  for and the log does not hold. One that a sequenced message calls for can be held in `OutstandingWork` under that
+  message's `clusterSeqNo`, and discharged when the publish is sequenced. Since the opening waits for everything the
+  application's sessions will ever have sequenced, nothing is submitted twice. A message that exists only in the process
+  that sends it belongs on a gateway. The same holds for the `SnapshotEnd` of a round the replica is publishing: it
+  places it again at the next opening if its queue has not shown it and no other member has led since.
+- **A-11. A gateway instance serves once its own `GatewayStarted` is on its queue.** A designated instance MUST
+  submit its `GatewayStarted` and MUST open its gate only once its queue shows that frame from its own session
+  with its own `gatewayId`. One from before it was submitted, or from another session, does not count. Case 3 of
+  **S-6** refuses the predecessor's session from that frame on, so every frame of it that will ever be sequenced
+  is already on the queue, and the instance acts on all of them. A stand-down clears it, and the next designation
+  submits another. A gate that closes of itself and reopens under the same designation needs none.
+  (`GatewayLifecycle`)
+
 A-4 and A-5 apply within one producer process. A restarted producer, or a standby promoted in its
-place, starts with nothing pending; and a frame lost with neither a leader change nor a session close
+place, starts with nothing pending. A frame lost with neither a leader change nor a session close
 (an ingress image that drops and rejoins within the session timeout) has no boundary to be counted
-against.
+against, so a producer makes one: once its pending frames have stood still for 10 s while it follows its
+queue live, it closes its session, and that session's `SessionClosed` settles them. (`Application` replaces
+the session; `Gateway` fences, and its standby is promoted.)
 
 ---
 
@@ -1446,8 +1508,7 @@ Host → client, stream 303:
 | `Role` | `active`, `firstConnectionId` | Gateway only: `onActivated` / `onStandby`, sent before the `Gate` that follows it; the stub allocates connection ids from `firstConnectionId` (**H-4**) |
 | `CaughtUp` | `clusterSeqNo` | `onCaughtUp` |
 | `SnapshotCut` | `roundId` | write the records for this cut (**H-6**); `roundId` only pairs the cut with its records and end, numbered by the host within the attachment, and the cluster's round is the host's `seqeron_app_snapshot_round` (`ops.md`) |
-| `Dropped` | `firstSeq`, `lastSeq`, `reason` (`EPOCH`, `REFUSED`) | the host did not place the `Publish` commands `firstSeq` to `lastSeq` (**H-17**) |
-| `Resolved` | `through` | every `Publish` up to `commandSeq` `through` is decided; those not placed were named by a `Dropped` before it (**H-17**) |
+| `Dropped` | `commandSeq` | the façade refused the `Publish` numbered `commandSeq` (**H-17**) |
 | `Fenced` | `error`, `detail` | `onFenced`: terminal |
 
 Client → host, stream 304. The host queues a command and places it later (**H-3**, **H-5**); it handles the
@@ -1489,14 +1550,16 @@ concern the listener apply unchanged.
   counted, otherwise, as the consensus module acts on ingress only in its current term and drops the rest without a
   reply. A command is therefore never placed under a gate other than the one its client decided it under: one in
   flight over an edge is dropped, never placed late. What a client does not get placed at an edge is exactly what it stamped with
-  an earlier epoch that the host had not yet placed, and the host reports each such `Publish` (**H-17**). The client runs `OutstandingWork.onNotLeader()` when it applies
+  an earlier epoch that the host had not yet placed. The host reports none of it: the `Gate` says it, and the client's
+  state says what to submit again (**A-10**). The client runs `OutstandingWork.onNotLeader()` when it applies
   `Gate` with `leading=false`, before anything else it does on that event, and **A-2** redispatches the tracked work
   at the next open.
 - **H-4. A command is an offer, as in a direct façade.** `publish` and `reply` return at once with the result of an
   offer (`protocol.Publish`), `openConnection` with an id or `NO_CONNECTION`, and the host sends nothing back.
   `Published` means the stub offered the command to stream 304, which the host places if its epoch is still current
   when it reaches the head of the queue (**H-3**); the host's confirmed ingress (**A-4**, **A-5**) carries it on
-  from there. The stub retains the command until the host reports its fate and resends one that was dropped at an edge (**H-17**), so a `Published` `Publish` is lost only with the client or the host process.
+  from there. One in flight at an edge may be lost, in the queue by its epoch or in the cluster with the election, and
+  neither the stub nor the host resends it (**A-10**).
   `Declined` is retryable: the stub's mirror says the gate is shut or ingress held (**H-16**), the command window is
   full (**H-5**), or stream 304 is back-pressured or not yet connected. `Refused` is final and is the stub's own
   check, the direct façade's local ones: a payload above `MAX_PAYLOAD_LENGTH`, a retired `payloadId`, a `groupMask`
@@ -1611,31 +1674,16 @@ concern the listener apply unchanged.
   `isCaughtUp()` and `lastClusterSeqNo()` return what the stub last applied from `Gate`, `CaughtUp` and `Payload`,
   and from its own `Activated(true)` (§17.5). They lag the host by a hop and the client's polling, so a `publish`
   that passes the stub's check can reach the host after the gate has closed, where its epoch has passed and it is
-  dropped (**H-3**). The `Gate` that closed it reaches the client in stream order, the host reports the drop and the
-  stub resends the `Publish` (**H-17**); `OutstandingWork` redispatches a `Reply` (**A-2**) as it does for work the
-  cluster lost at a failover.
-- **H-17. A `Publish` the host does not place is reported, and the stub resends it.** An Application stub numbers its
-  `Publish` commands `commandSeq` 1, 2, … within an attachment, stamps each with it, and keeps the encoded command
-  until the host has decided its fate; the retained bytes are bounded by twice `commandWindow` plus one command, and a `publish` that finds no room declines. The
-  host decides a `Publish` when it leaves the queue: placed, or not placed. For each run of consecutive `Publish`
-  commands not placed it sends `Dropped(firstSeq, lastSeq, reason)` on stream 303 and, once it has placed or
-  dropped what it takes in a duty cycle, `Resolved(through)` for the highest `commandSeq` decided. Stream order puts
-  every `Dropped` below `through` before the `Resolved`, so a stub that applies the events in order has the
-  complete fate of every `Publish` up to `through`: one that no `Dropped` names was placed, and the stub frees it.
-  `EPOCH` is a command whose epoch had passed (**H-3**). After the `Gate` that opens the new epoch, and once
-  `Resolved` covers every `Publish` stamped with an earlier epoch, the stub resends the `EPOCH` ones in
-  their original order and before any new `Publish`, each under a fresh `commandSeq` and the new epoch; until then
-  `publish` returns `Declined`. A resend the window or stream 304 declines is retried on the next duty cycle. The
-  `Publish` commands keep their order among themselves across any number of edges.
-  `REFUSED` is a command the host's façade refused (an unaddressable `groupMask`, a frame the sequencer would
-  reject), which the stub's own checks (**H-4**) should have caught. It is final: the stub does not resend it, and
-  raises the fault from its duty cycle as `ClusterError.CLIENT_PROTOCOL`, as for any breach of this protocol. A
-  group change cannot cause it, since the stub and the host resolve the same table, which is fixed (**S-8**). A
-  `Publish` the façade declines stays at the head of the queue (**H-5**) and is neither. A Gateway stub's `Publish`,
-  `Reply`, `OpenConnection`, `CloseConnection` and `GateClosed` carry `commandSeq` 0 (or none) and are not retained: a `Reply` is
-  tracked by **A-2**, and the others belong to a connection or an edge that the same edge ends. Nothing is retained
-  across an attachment: a client or host that is lost loses what it had not placed, as a direct producer that
-  dies does.
+  dropped (**H-3**). The `Gate` that closed it reaches the client in stream order, and the client submits again what its
+  state still calls for at the next opening (**A-10**), as it does for work the cluster lost at a failover.
+- **H-17. A `Publish` is numbered, and a refused one is reported.** An Application stub numbers its `Publish` commands
+  `commandSeq` 1, 2, … within an attachment and stamps each with it, and the host fences a client whose next one skips or
+  repeats a number. A Gateway stub's `Publish` carries `commandSeq` 0. A `Publish` the host's façade refuses (an
+  unaddressable `groupMask`, a frame the sequencer would reject) the stub's own checks (**H-4**) should have caught. The
+  host answers it with `Dropped(commandSeq)`, and the stub raises the fault as `ClusterError.CLIENT_PROTOCOL`, as for
+  any breach of this protocol. A group change cannot cause it, since the stub and the host resolve the same table, which
+  is fixed (**S-8**). A command the façade declines stays at the head of the queue (**H-5**), and one whose epoch has
+  passed is dropped and counted (**H-3**); neither is reported.
 
 ### 17.5 Where a hosted façade differs from a direct one
 
@@ -1647,12 +1695,12 @@ What `client-api.md` states for the hosted column. Every callback maps one to on
 are the cluster's and are unchanged: each gateway instance is a host and a client, and the cluster designates one.
 Where they differ:
 
-- **`Published` survives a gate edge (H-17).** Where the direct call that would have reached a shut gate returns
-  `Declined`, the hosted `publish` returns `Published` and the stub resends the command after the edge, so an
-  Application tracks its publishes in `OutstandingWork` (A-2) exactly as it does against a direct façade: a reply by
-  the request it answers, and nothing more. The one new rule is for a `Publish` the host refuses, which is a
-  protocol fault and not a retry (**H-17**). A Gateway's commands lost at an edge belong to connections the same
-  edge dropped.
+- **`Published` reaches the host, not the cluster.** Where the direct call that would have reached a shut gate returns
+  `Declined`, the hosted `publish` returns `Published` and the host drops the command by its epoch (**H-3**). Nothing
+  new follows for the application: against a direct façade too, a `Published` payload in flight when the gate closes
+  may be lost and is not resent, and the next opening submits what the state still calls for (**A-10**). The one new
+  rule is for a `Publish` the host refuses, which is a protocol fault and not a retry (**H-17**). A Gateway's commands
+  lost at an edge belong to connections the same edge dropped.
 - **`onActivated` returns a boolean.** The host's listener sends `Role(active, firstConnectionId)` and waits for
   the client's `Activated(opened)`, calling `keepAlive()` as it spins, then returns that value; `false` is retried
   on the next `doWork()`, as in a direct gateway. It blocks the host's duty cycle for as long as the client's dial
@@ -1680,7 +1728,7 @@ Where they differ:
 | failure | effect |
 | --- | --- |
 | client crashes or hangs | its heartbeat counter is stale for `clientTimeoutMs` or its stream 304 image goes away: host closes the façade (`CLIENT_LOST`), session released; standby takes over. A hung client that resumes finds its stream 303 image gone, or never connected within `hostTimeoutMs` of `Attached`, and exits 70 (`HOST_LOST`) |
-| host crashes or hangs | its heartbeat counter is stale for `hostTimeoutMs` or its stream 303 image goes away: the client exits 70 (`HOST_LOST`); the cluster times out the host's session within `sequencer.sessionTimeoutMs` regardless |
+| host crashes or hangs | its heartbeat counter is stale for `hostTimeoutMs` or its stream 303 image goes away: the client exits 70 (`HOST_LOST`); the cluster times out the host's session within `sequencer.sessionTimeoutMs` regardless; the restarted client restores from the newest confirmed snapshot and replays the rest (**H-8**), and the restarted host's façade binds its session with its own `ApplicationStarted` or `GatewayStarted` (**A-10**, **A-11**), so nothing the old session sent is resent or sequenced late |
 | member leader changes | host emits `Gate(leading=false)` with a new epoch in stream order and drops every command of an earlier epoch (**H-3**); the client's unanswered leader work is redispatched at the next open (**A-2**) |
 | client slower than the queue | host back-pressured and the client reads nothing of stream 303 for half the queue-stall timeout: `CLIENT_STALLED`; a slow client that keeps reading is not fenced |
 | host's cluster session lost | the façade's own rules (`client-api.md`, "Guarantees"); `Fenced` is forwarded |

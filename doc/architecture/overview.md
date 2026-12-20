@@ -80,7 +80,8 @@ All three speak the same protocol.
   `clusterSeqNo` order.
 - **`ClusterStreamSender`** and **`IngressPublisher`** submit: a cluster session over IPC when the
   producer shares a host with the leader, over UDP otherwise.
-- **`PendingSends`** confirms ingress on the queue and resends what a failover lost.
+- **`PendingSends`** confirms ingress on the queue and settles what a failover lost: a `Gateway` resends it, and an
+  `Application` drops it and submits again what its state still calls for.
 - **`Gateway`** and **`Application`** are the two façades, one per kind of producer. Each assembles the
   pieces above into one duty cycle, with the election or leader gate and the fences, so an application
   writes its own logic and none of seqeron's.
@@ -118,7 +119,8 @@ Everything on the wire is one SBE schema (210), in two families sharing one head
   queue. `header.payloadId` names the payload's protocol. The cluster decodes no payload.
 - The **system family** is seqeron's own vocabulary, named by `header.systemEventType` at the same offset:
   connections opening and closing, the gateway list and the election, the cluster's start and stop
-  markers, the group table, the protocol registry, and snapshot rounds. Producers submit thirteen such events; the
+  markers, the group table, the protocol registry, application bindings, and snapshot rounds. Producers submit
+  fourteen such events; the
   sequencer synthesizes five (`LeadershipChanged`, `ClusterHeartbeat`, `GatewayActive`,
   `SnapshotStarted`, `SessionClosed`).
 
@@ -165,7 +167,7 @@ standby when the active instance's cluster session closes, the next instance whe
 not announce itself within 5 s, and whichever instance an operator names. Because the designation is a
 sequenced message, every instance and every replica sees the same decision at the same point in the order.
 
-A designated instance announces itself with `GatewayStarted` before it serves, and the sequencer admits
+A designated instance announces itself with `GatewayStarted` and serves once its queue shows it (**A-11**), and the sequencer admits
 frames only from the session the designated instance announced itself on, so an instance that has been
 superseded but has not yet noticed cannot add to the log. It resumes the pair's
 connection ids past the highest its predecessor issued, so no id is ever issued twice, and it learns of
@@ -187,8 +189,10 @@ A send that succeeds means the message reached the leader, not the log. A leader
 uncommitted ingress with it, and the producer's session survives, so neither side sees an error. The
 client tier closes that gap: `PendingSends` holds every message until the producer's own queue shows it. A
 term change, or the `SessionClosed` of the session a message went out on, identifies exactly which messages
-were lost; the producer places nothing new until those are resent, oldest first. Each message is then
-sequenced exactly once, in order, across any number of leader failovers and session replacements.
+were lost; the producer places nothing new until those are settled. A `Gateway` resends them, oldest first, and each of
+its messages is then sequenced exactly once, in order, across any number of leader failovers and session replacements.
+An `Application` drops them: every replica holds the state that called for them, so whichever leads next submits what the
+log lacks, once everything its earlier sessions had sequenced is in that state.
 
 ## Failure handling
 
@@ -197,12 +201,13 @@ sent them; authentication belongs at the system's external edges.
 
 | failure | what happens | recovery |
 | --- | --- | --- |
-| leader lost | Aeron Cluster elects a new leader; the sequencer emits `LeadershipChanged` | the stream continues at the next `clusterSeqNo`; producers resend what the old leader had not committed |
+| leader lost | Aeron Cluster elects a new leader; the sequencer emits `LeadershipChanged` | the stream continues at the next `clusterSeqNo`; gateways resend what the old leader had not committed, and the next leader's application replica submits what the log lacks |
 | member lost | the others keep quorum | the member restarts and replays the log, rebuilding its queues |
 | a queue held back by a subscriber for the stall timeout | the member revokes the queue and reopens it at the log's position; the member keeps running | its consumers heal the skipped frames by replay |
 | a member cannot publish its queue | the member terminates (exit 70) rather than drop a frame | as for a lost member |
 | a member's log is truncated below what it applied (an Aeron Cluster 1.53.2 fault) | the member terminates (exit 70) rather than go on from state the log no longer has | as for a lost member |
 | a member's cluster snapshot fails before its service applies the round | the member terminates (exit 70) rather than sequence on without the round its peers applied | as for a lost member |
+| a member's service throws on a log entry | the member terminates (exit 70) rather than drop the entry; a fault in the `Sequencer` stops every member at the same entry | as for a lost member; every member: a fix, then a restart (`ops.md`) |
 | slow consumer | its media driver drops it within about 0.2 s; the queue is not held back | it resumes over the gap from the Replayer |
 | message missed on the queue | the next message reveals the gap | the client resumes from the last message it delivered, holding live messages meanwhile |
 | gateway instance fails | its cluster session closes | the sequencer designates the standby |

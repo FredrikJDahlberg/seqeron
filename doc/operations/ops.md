@@ -520,6 +520,17 @@ It exits 70 when a cluster snapshot failed before its service applied the round 
 `[SequencerService/N] FATAL: a cluster snapshot failed outside this node's service …`, behind the archive error
 that failed it. Restart it as above; if it exits 70 again at the same snapshot, its archive is the fault.
 
+It exits 70 when a service callback threw ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §1.6):
+`[SequencerService/N] FATAL: <callback> threw at log position P …`, with the stack. A member that exits alone had a
+fault of its own; restart it as above. **Every member exiting at the same log position** means the log holds an entry
+this build cannot apply, and each restart replays to it and exits again:
+
+- Give the supervisor a backoff, so the members do not restart in a loop.
+- Keep the archives. Never skip the entry or purge the log to get past it.
+- Deploy a fix that leaves the output for every earlier entry unchanged, and restart. When the stack shows the throw
+  in `Sequencer`, spec V-3 exempts the fix from a `LOG_VERSION` raise. A fix that changes earlier output is a seqeron
+  protocol change, deployed on a purged archive.
+
 ## A gateway that fences itself
 
 A gateway built on the client tier's `Gateway` stops itself when it can no longer trust its view of the log

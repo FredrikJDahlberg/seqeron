@@ -3,6 +3,7 @@ package org.limitless.seqeron.protocol;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.limitless.seqeron.sbe.frame.ApplicationRegisteredEncoder;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder;
 import org.limitless.seqeron.sbe.frame.ClusterStartedEncoder;
 import org.limitless.seqeron.sbe.frame.ClusterStoppedEncoder;
 import org.limitless.seqeron.sbe.frame.ConnectionClosedEncoder;
@@ -103,6 +104,9 @@ public final class SystemFrame {
     /** The topology file's group table; the first activates the groups. */
     public static final int GROUPS_REGISTERED = GroupsRegisteredEncoder.TEMPLATE_ID;
 
+    /** An application replica about to act, which binds its session to the application (<b>S-10</b>). */
+    public static final int APPLICATION_STARTED = ApplicationStartedEncoder.TEMPLATE_ID;
+
     /**
      * The compiled {@code BLOCK_LENGTH} of the event {@code systemEventType} names, or {@link
      * #NOT_INGRESS_LEGAL} if it is unallocated or synthesis-only: §9.2 conditions 8 and 9 in one lookup.
@@ -122,6 +126,7 @@ public final class SystemFrame {
             case SystemFrame.SNAPSHOT_END -> SnapshotEndEncoder.BLOCK_LENGTH;
             case SystemFrame.SNAPSHOT_POLICY_REGISTERED -> SnapshotPolicyRegisteredEncoder.BLOCK_LENGTH;
             case SystemFrame.GROUPS_REGISTERED -> GroupsRegisteredEncoder.BLOCK_LENGTH;
+            case SystemFrame.APPLICATION_STARTED -> ApplicationStartedEncoder.BLOCK_LENGTH;
             default -> NOT_INGRESS_LEGAL;
         };
     }

@@ -32,10 +32,12 @@ Replayer and then follows the queue live (`follow`), or streams through `Cluster
 relay's member), or reads the queue through a tethered subscription a test can `SIGSTOP` to hold it (`hold`, which
 `StoppedHolderTest` and `csharp-client-test.sh` run until the member skips the queue). The probe attaches to a member's own embedded driver, or a gateway host's, so no test needs a
 standalone `aeronmd`. `SessionReplaceTest` drives `TestApplication` (below) through the loss of its cluster session,
-and fails if a replacement stops its duty cycle.
+and fails if a replacement stops its duty cycle. `ResumedProducerTest` drives it with `probe.resume`, numbering its
+markers from the log, through kills of its replicas and the leader.
 
 **The C# harnesses.** `csharp-client-test.sh` drives the C# client tier: `Seqeron.ClusterProbe`
-(`seqeron-client/src/test/csharp-probe`), the C# twin of the probe's `confirm` and `follow`, a `follow` across a queue
+(`seqeron-client/src/test/csharp-probe`), the C# twin of the probe's `confirm` and `follow`, its `application` (one that resumes from the log) killed with
+the leader and again after, a `follow` across a queue
 skipped under a stopped tethered subscriber, then the C# examples, its
 gateway pair through a handover, `SnapshotApp` restored from a round it confirmed, and last a `follow` that must fail
 on a member restarted at a cut. It needs the .NET SDK beside the uber jar, and CI runs it in `chaos.yml`.

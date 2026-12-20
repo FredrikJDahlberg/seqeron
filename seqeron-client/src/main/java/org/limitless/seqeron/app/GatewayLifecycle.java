@@ -14,9 +14,12 @@ import org.limitless.seqeron.protocol.SnapshotHeader;
  * this pair is in force, so this tracks rather than latches: a restarting instance replays superseded
  * activations and must not re-activate itself off one.
  *
- * <p><b>{@code GatewayStarted} is published once per activation, and before the gate opens.</b> It makes
- * the sequencer release the connections a predecessor left open; opening first would let this instance's
- * own {@code ConnectionOpened} frames precede it and be released as stale.
+ * <p><b>{@code GatewayStarted} is published once per activation, and the gate opens when the queue shows it.</b> It
+ * makes the sequencer release the connections a predecessor left open; opening first would let this instance's
+ * own {@code ConnectionOpened} frames precede it and be released as stale. Once it is sequenced the sequencer
+ * refuses the predecessor's session, so every frame of that session that will ever be sequenced is already on this
+ * queue: a restarted instance that served on placing its frame would act before then, and send again what is
+ * still in flight.
  *
  * <p><b>Standing down publishes nothing</b>, so to the cluster it looks like the process dying. The cluster
  * session is kept and the instance can be activated again.
@@ -69,6 +72,7 @@ final class GatewayLifecycle {
     private int gatewaySourceId = UNRESOLVED;
     private boolean activated;
     private boolean registered;
+    private boolean started;
 
     /** The instance of this pair the last {@code GatewayActive} named, or {@link SnapshotHeader#NO_GATEWAY}. */
     private int activeGatewayId = SnapshotHeader.NO_GATEWAY;
@@ -126,9 +130,20 @@ final class GatewayLifecycle {
             return;
         }
         registered = false; // being asked back is a new epoch
+        started = false;
         if (state == State.SERVING) {
             state = State.PASSIVE;
             actions.closeGate();
+        }
+    }
+
+    /**
+     * This instance's own {@code GatewayStarted} of the present activation came off the queue. One from before
+     * it was placed, or another session's, is not this.
+     */
+    public void onGatewayStarted() {
+        if (registered) {
+            started = true;
         }
     }
 
@@ -177,7 +192,8 @@ final class GatewayLifecycle {
     }
 
     /**
-     * One duty cycle: an activated, caught-up instance publishes {@code GatewayStarted}, then opens the gate.
+     * One duty cycle: an activated, caught-up instance publishes {@code GatewayStarted}, and opens the gate once the
+     * queue shows it.
      * @return work done
      */
     public int advance() {
@@ -189,8 +205,9 @@ final class GatewayLifecycle {
                 return 0;
             }
             registered = true;
+            return 1;
         }
-        if (!actions.openGate()) {
+        if (!started || !actions.openGate()) {
             return 0;
         }
         state = State.SERVING;

@@ -11,6 +11,8 @@ import io.aeron.cluster.service.ClientSession;
 import io.aeron.cluster.service.Cluster;
 import io.aeron.cluster.service.ClusteredService;
 import io.aeron.logbuffer.Header;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Queue;
@@ -19,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.agrona.CloseHelper;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
+import org.agrona.concurrent.AgentTerminationException;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.AtomicCounter;
 import org.agrona.concurrent.status.CountersReader;
@@ -75,8 +78,11 @@ public final class SequencerService implements ClusteredService {
     /** The cluster's snapshot toggle, or null until found. */
     private AtomicCounter controlToggle;
 
-    /** Latched when a cluster snapshot failed before reaching {@link #onTakeSnapshot}: nothing is applied after it. */
-    private boolean skippedRound;
+    /**
+     * Latched when a callback threw or a cluster snapshot failed before reaching {@link #onTakeSnapshot}: nothing is
+     * applied after it.
+     */
+    private boolean halted;
 
     private static final String AERON_SERVICE_AGENT = "io.aeron.cluster.service.ClusteredServiceAgent";
     private static final String TAKE_SNAPSHOT = "onTakeSnapshot";
@@ -104,8 +110,8 @@ public final class SequencerService implements ClusteredService {
      * @param memberId       this node's cluster memberId
      * @param topologyRows   receives a copy of each topology row the default queue carries, which the co-located
      *                       replayer resolves instances' queues from (spec R-6)
-     * @param fatalHandler   run once, from a cluster callback, when this node skipped a round. Must not block: it
-     *                       signals a shutdown and returns.
+     * @param fatalHandler   run once, from a cluster callback, when this node halts. Must not block: it signals a
+     *                       shutdown and returns.
      * @param safeLog        this member's {@code restart-safe.log}
      * @param cuts           receives each cluster snapshot this member takes, for its Replayer
      * @param derivationStart receives where this service starts, for its Replayer
@@ -280,15 +286,21 @@ public final class SequencerService implements ClusteredService {
      */
     @Override
     public void onSessionClose(final ClientSession session, final long timestamp, final CloseReason closeReason) {
-        if (skippedRound) {
+        if (halted) {
             return;
         }
-        if (sequencer.sessionClosed(session.id(), timestamp)) {
-            Logger.info(Logger.CoreComponent.SequencerService, memberId,
-                        "gateway session %d closed (%s) — promoting standby", session.id(), closeReason);
+        try {
+            if (sequencer.sessionClosed(session.id(), timestamp)) {
+                Logger.info(Logger.CoreComponent.SequencerService, memberId,
+                            "gateway session %d closed (%s) — promoting standby", session.id(), closeReason);
+            }
+            updateCounters();
+            requestRound();
+        } catch (final AgentTerminationException ex) {
+            throw ex;
+        } catch (final Throwable ex) {
+            halt("onSessionClose", ex);
         }
-        updateCounters();
-        requestRound();
     }
 
     /**
@@ -303,23 +315,29 @@ public final class SequencerService implements ClusteredService {
     @Override
     public void onSessionMessage(final ClientSession session, final long timestamp, final DirectBuffer buffer,
                                  final int offset, final int length, final Header header) {
-        if (skippedRound) {
+        if (halted) {
             return;
         }
-        if (session == null) {
-            rejectedIngressCounter.increment();
-            Logger.error(Logger.CoreComponent.SequencerService, Logger.CoreEventCode.MalformedIngressMessage,
-                         memberId, "skipping ingress message with no client session (clusterSeqNo stays %d)",
-                         sequencer.clusterSeqNo());
-            return;
+        try {
+            if (session == null) {
+                rejectedIngressCounter.increment();
+                Logger.error(Logger.CoreComponent.SequencerService, Logger.CoreEventCode.MalformedIngressMessage,
+                             memberId, "skipping ingress message with no client session (clusterSeqNo stays %d)",
+                             sequencer.clusterSeqNo());
+                return;
+            }
+            if (sequencer.sequenceMessage(buffer, offset, length, session.id(), timestamp)) {
+                messagesSequencedCounter.increment();
+            } else {
+                rejectedIngressCounter.increment();
+            }
+            updateCounters();
+            requestRound();
+        } catch (final AgentTerminationException ex) {
+            throw ex;
+        } catch (final Throwable ex) {
+            halt("onSessionMessage", ex);
         }
-        if (sequencer.sequenceMessage(buffer, offset, length, session.id(), timestamp)) {
-            messagesSequencedCounter.increment();
-        } else {
-            rejectedIngressCounter.increment();
-        }
-        updateCounters();
-        requestRound();
     }
 
     /**
@@ -329,12 +347,19 @@ public final class SequencerService implements ClusteredService {
      */
     @Override
     public void onTimerEvent(final long correlationId, final long timestamp) {
-        if (correlationId == HEARTBEAT_TIMER_CORRELATION_ID && !skippedRound) {
+        if (correlationId != HEARTBEAT_TIMER_CORRELATION_ID || halted) {
+            return;
+        }
+        try {
             sequencer.clusterHeartbeat(timestamp);
             updateCounters();
             requestRound();
             lastHeartbeatTimestampCounter.set(TimeUnit.NANOSECONDS.toMillis(timestamp)); // exported as ms
             scheduleHeartbeat();
+        } catch (final AgentTerminationException ex) {
+            throw ex;
+        } catch (final Throwable ex) {
+            halt("onTimerEvent", ex);
         }
     }
 
@@ -375,9 +400,8 @@ public final class SequencerService implements ClusteredService {
      */
     @Override
     public void onTakeSnapshot(final ExclusivePublication snapshotPublication) {
-        if (skippedRound) {
-            throw new IllegalStateException(
-                "[SequencerService] Refusing to take a snapshot: this node skipped a round");
+        if (halted) {
+            throw new IllegalStateException("[SequencerService] Refusing to take a snapshot: this node halted");
         }
         if (!sequencer.hasSnapshotPolicy()) {
             throw new IllegalStateException(
@@ -411,8 +435,8 @@ public final class SequencerService implements ClusteredService {
      * @param error what the container caught
      */
     void onServiceError(final Throwable error) {
-        if (!skippedRound && skippedSnapshot(error.getStackTrace(), Thread.currentThread().getStackTrace())) {
-            skippedRound = true;
+        if (!halted && skippedSnapshot(error.getStackTrace(), Thread.currentThread().getStackTrace())) {
+            halted = true;
             Logger.fault(Logger.CoreComponent.SequencerService, Logger.CoreEventCode.ServiceError, memberId,
                          "FATAL: a cluster snapshot failed outside this node's service, which may have left it without "
                              + "the round its peers applied, at clusterSeqNo=%d — terminating this node; its restart "
@@ -485,11 +509,35 @@ public final class SequencerService implements ClusteredService {
     public void onNewLeadershipTermEvent(final long leadershipTermId, final long logPosition, final long timestamp,
                                          final long termBaseLogPosition, final int leaderMemberId,
                                          final int logSessionId, final TimeUnit timeUnit, final int appVersion) {
-        if (skippedRound) {
+        if (halted) {
             return;
         }
-        applyLeadership(leadershipTermId, leaderMemberId, timestamp);
-        scheduleHeartbeat(); // Arm (or re-arm) the internal cluster clock here
+        try {
+            applyLeadership(leadershipTermId, leaderMemberId, timestamp);
+            scheduleHeartbeat(); // Arm (or re-arm) the internal cluster clock here
+        } catch (final AgentTerminationException ex) {
+            throw ex;
+        } catch (final Throwable ex) {
+            halt("onNewLeadershipTermEvent", ex);
+        }
+    }
+
+    /**
+     * Stops applying the log at the entry a callback failed on. Aeron has already advanced past it, so carrying on
+     * would drop it. Every member that fails the same way stops at the same log position.
+     * @param callback the callback that threw
+     * @param error    what it threw
+     */
+    private void halt(final String callback, final Throwable error) {
+        halted = true;
+        final StringWriter trace = new StringWriter();
+        error.printStackTrace(new PrintWriter(trace));
+        Logger.fault(Logger.CoreComponent.SequencerService, Logger.CoreEventCode.ServiceError, memberId,
+                     "FATAL: %s threw at log position %d, clusterSeqNo=%d — terminating this node without applying "
+                         + "the entry; its restart replays the log: %s",
+                     callback, cluster == null ? -1 : cluster.logPosition(), sequencer.clusterSeqNo(),
+                     trace.toString());
+        fatalHandler.run();
     }
 
     /**

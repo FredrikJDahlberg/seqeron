@@ -10,7 +10,6 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.MutableDirectBuffer;
@@ -22,6 +21,7 @@ import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.protocol.SequencedFrameDecoder;
 import org.limitless.seqeron.protocol.SystemFrame;
 import org.limitless.seqeron.sbe.frame.ApplicationRegisteredEncoder;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder;
 import org.limitless.seqeron.sbe.frame.ClusterHeartbeatDecoder;
 import org.limitless.seqeron.sbe.frame.ClusterStartedEncoder;
 import org.limitless.seqeron.sbe.frame.ConnectionOpenedEncoder;
@@ -69,6 +69,10 @@ class ConformanceTest {
 
     /** A {@code gatewaySourceId} the list rows below claim. */
     private static final int LISTED_SOURCE_ID = 5;
+
+    /** The application row 3's ApplicationStarted names, in the term it is sent in (S-10). */
+    private static final int APPLICATION_SOURCE_ID = 3;
+    private static final long APPLICATION_TERM = 1;
 
     /** {@code SnapshotChunk}'s systemEventType, retired with it: ids are never reused (spec §7). */
     private static final int RETIRED_SNAPSHOT_CHUNK = 27;
@@ -198,7 +202,7 @@ class ConformanceTest {
     // ── Row 3. System frames round-trip unchanged (§7) ───────────────────────────────────────────
 
     @Test
-    @DisplayName("row 3: each of the thirteen submitted events crosses with its payload byte-identical")
+    @DisplayName("row 3: each of the fourteen submitted events crosses with its payload byte-identical")
     void submittedSystemEventsRoundTrip() {
         for (final Map.Entry<Integer, byte[]> event : submittedEvents().entrySet()) {
             final FrameRecorder recorded = new FrameRecorder();
@@ -212,10 +216,13 @@ class ConformanceTest {
                 loadList(target, 0);
             } else if (systemEventType == SystemFrame.GATEWAY_ACTIVATION_REQUESTED) {
                 loadList(target, 1);
+            } else if (systemEventType == SystemFrame.APPLICATION_STARTED) {
+                listApplication(target);
             }
-            // GatewayStarted must carry its row's gatewaySourceId; everything else publishes from an
-            // unlisted id, which is S-6 case 3 and unchecked.
+            // GatewayStarted and ApplicationStarted must carry their row's sourceId; everything else publishes from
+            // an unlisted id, which is S-6 case 3 and unchecked.
             final int sourceId = systemEventType == SystemFrame.GATEWAY_STARTED ? LISTED_SOURCE_ID
+                : systemEventType == SystemFrame.APPLICATION_STARTED            ? APPLICATION_SOURCE_ID
                                                                                 : CLUSTERCTL_SOURCE_ID;
             final int length = systemFrame(systemEventType, sourceId, body);
             final int forwarded = recorded.count(); // an activation request is answered behind it
@@ -1208,7 +1215,7 @@ class ConformanceTest {
         return copy(frame, 0, MessageHeaderEncoder.ENCODED_LENGTH + encoder.encodedLength());
     }
 
-    /** The thirteen submitted events of §7, each with a well-formed payload. */
+    /** The fourteen submitted events of §7, each with a well-formed payload. */
     private static Map<Integer, byte[]> submittedEvents() {
         final java.util.LinkedHashMap<Integer, byte[]> events = new java.util.LinkedHashMap<>();
         events.put(SystemFrame.CONNECTION_OPENED, connectionOpenedBody(new byte[0]));
@@ -1224,6 +1231,7 @@ class ConformanceTest {
         events.put(SystemFrame.SNAPSHOT_END, snapshotEndBody());
         events.put(SystemFrame.SNAPSHOT_POLICY_REGISTERED, snapshotPolicyRegisteredBody());
         events.put(SystemFrame.GROUPS_REGISTERED, groupsRegisteredBody(GROUP));
+        events.put(SystemFrame.APPLICATION_STARTED, applicationStartedBody());
         return events;
     }
 
@@ -1295,6 +1303,13 @@ class ConformanceTest {
         return copy(body, 0, encoder.encodedLength());
     }
 
+    private static byte[] applicationStartedBody() {
+        final MutableDirectBuffer body = new ExpandableArrayBuffer(32);
+        final ApplicationStartedEncoder encoder = new ApplicationStartedEncoder();
+        encoder.wrap(body, 0).applicationSourceId(APPLICATION_SOURCE_ID).memberId(0).leadershipTermId(APPLICATION_TERM);
+        return copy(body, 0, encoder.encodedLength());
+    }
+
     private static byte[] payloadIdRegisteredBody() {
         final MutableDirectBuffer body = new ExpandableArrayBuffer(64);
         final org.limitless.seqeron.sbe.frame.PayloadIdRegisteredEncoder encoder =
@@ -1319,6 +1334,14 @@ class ConformanceTest {
     }
 
     /** A one-row list for {@code gatewayId} 11 at rank 0, left open when {@code remaining > 0}. */
+    /** A term member 0 leads, and the application row an ApplicationStarted needs (S-10). */
+    private void listApplication(final Sequencer target) {
+        target.leadershipChanged(APPLICATION_TERM, 0, TIMESTAMP);
+        final int length = systemFrame(SystemFrame.APPLICATION_REGISTERED, CLUSTERCTL_SOURCE_ID,
+                                       applicationRegisteredBody(APPLICATION_SOURCE_ID, 1));
+        assertTrue(target.sequenceMessage(ingress, 0, length, SESSION_ID, TIMESTAMP));
+    }
+
     private void loadList(final Sequencer target, final int remaining) {
         register(target, 11, LISTED_SOURCE_ID, (short)0, remaining);
     }

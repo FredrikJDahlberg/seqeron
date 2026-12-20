@@ -321,6 +321,115 @@ class SequencerTest {
     }
 
     @Test
+    @DisplayName("S-8 case 5: a row that moves a listed instance to another gateway is refused, and one that keeps "
+                 + "it is accepted")
+    void
+    aRowMovingAnInstanceToAnotherGatewayIsRefused() {
+        assertTrue(sequencer.sequenceMessage(
+            ingress, 0, encodeIngressGatewayRegistered(ingress, 0, 5, SOURCE_ID, "GW-A", 0, 1), SESSION_ID, TIMESTAMP));
+        final long rejectedBefore = sequencer.rejectedFrameCount();
+        assertFalse(sequencer.sequenceMessage(
+            ingress, 0, encodeIngressGatewayRegistered(ingress, 0, 5, SECOND_SOURCE_ID, "GW-A", 0, 1), SESSION_ID,
+            TIMESTAMP));
+        assertEquals(rejectedBefore + 1, sequencer.rejectedFrameCount());
+        assertTrue(sequencer.sequenceMessage(ingress, 0,
+                                             encodeIngressGatewayRegistered(ingress, 0, 5, SOURCE_ID, "GW-A", 1, 1),
+                                             SESSION_ID, TIMESTAMP),
+                   "the same gateway, another rank");
+    }
+
+    // -- Application binding (S-10) ----------------------------------------------
+
+    private static final int APP_SOURCE_ID = 30;
+    private static final long APP_TERM = 4;
+    private static final int APP_LEADER = 1;
+
+    /** A term led by {@link #APP_LEADER}, and an application row for {@link #APP_SOURCE_ID} in the group. */
+    private void listApplication() {
+        sequencer.leadershipChanged(APP_TERM, APP_LEADER, TIMESTAMP);
+        assertTrue(sequencer.sequenceMessage(ingress, 0,
+                                             encodeIngressApplicationRegistered(ingress, 0, APP_SOURCE_ID, GROUP_ID),
+                                             SESSION_ID, TIMESTAMP));
+    }
+
+    private boolean applicationStarted(final int sourceId, final int memberId, final long term, final long session) {
+        return sequencer.sequenceMessage(
+            ingress, 0, encodeIngressApplicationStarted(ingress, 0, sourceId, sourceId, memberId, term), session,
+            TIMESTAMP);
+    }
+
+    private boolean payload(final long session) {
+        return sequencer.sequenceMessage(ingress, 0, encodeIngressPayload(ingress, 0), session, TIMESTAMP);
+    }
+
+    @Test
+    @DisplayName("S-10: the leader's replica binds its session, and every frame of the session it replaces is refused")
+    void anApplicationStartedReplacesTheEarlierSession() {
+        listApplication();
+        final long first = 0xA1L;
+        final long second = 0xA2L;
+        assertTrue(applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, first));
+        assertTrue(payload(first));
+        assertTrue(applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, second));
+        assertFalse(payload(first), "the replaced session");
+        assertTrue(payload(second));
+        assertTrue(payload(0xB0L), "a session no ApplicationStarted bound");
+    }
+
+    @Test
+    @DisplayName("S-10: refused for a source no application row names, a gateway's, another sourceId, an old term "
+                 + "or a member that does not lead; accepted off the cluster whoever leads")
+    void
+    anApplicationStartedIsAdmittedOnlyForTheCurrentLeader() {
+        listApplication();
+        sequencer.sequenceMessage(ingress, 0, encodeIngressGatewayRegistered(ingress, 0, 5, SOURCE_ID, "GW-A", 0, 0),
+                                  SESSION_ID, TIMESTAMP);
+        final long session = 0xA1L;
+        final long rejectedBefore = sequencer.rejectedFrameCount();
+        assertFalse(applicationStarted(APP_SOURCE_ID + 1, APP_LEADER, APP_TERM, session), "unlisted");
+        assertFalse(applicationStarted(SOURCE_ID, APP_LEADER, APP_TERM, session), "a gateway's sourceId");
+        assertFalse(sequencer.sequenceMessage(ingress, 0,
+                                              encodeIngressApplicationStarted(ingress, 0, APP_SOURCE_ID + 1,
+                                                                              APP_SOURCE_ID, APP_LEADER, APP_TERM),
+                                              session, TIMESTAMP),
+                    "another header sourceId");
+        assertFalse(applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM - 1, session), "an old term");
+        assertFalse(applicationStarted(APP_SOURCE_ID, APP_LEADER + 1, APP_TERM, session), "not the leader");
+        assertEquals(rejectedBefore + 5, sequencer.rejectedFrameCount());
+        assertTrue(applicationStarted(APP_SOURCE_ID, -1, APP_TERM, session), "off the cluster");
+    }
+
+    @Test
+    @DisplayName("S-10: a replaced session binds again with a new ApplicationStarted, and replaces the other")
+    void aReplacedSessionBindsAgain() {
+        listApplication();
+        final long first = 0xA1L;
+        final long second = 0xA2L;
+        applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, first);
+        applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, second);
+        sequencer.leadershipChanged(APP_TERM + 1, APP_LEADER, TIMESTAMP);
+        assertTrue(applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM + 1, first));
+        assertTrue(payload(first));
+        assertFalse(payload(second));
+    }
+
+    @Test
+    @DisplayName("S-10: closing the bound session leaves the application unbound, and closing a replaced one leaves "
+                 + "the binding")
+    void
+    closingSessionsUnbinds() {
+        listApplication();
+        final long first = 0xA1L;
+        final long second = 0xA2L;
+        applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, first);
+        applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, second);
+        sequencer.sessionClosed(first, TIMESTAMP);
+        assertTrue(payload(second), "the binding outlives the replaced session's close");
+        sequencer.sessionClosed(second, TIMESTAMP);
+        assertTrue(applicationStarted(APP_SOURCE_ID, APP_LEADER, APP_TERM, 0xA3L));
+    }
+
+    @Test
     @DisplayName("a session that declares another gateway's instance leaves the first one unbound")
     void rebindingASessionToAnotherGatewayUnbindsTheFirst() {
         final Sequencer seq = activated(new Sequencer(0, frames), frames);
@@ -1314,6 +1423,34 @@ class SequencerTest {
         encoder.wrap(payload, 0);
         encoder.gatewayId(gatewayId).firstConnectionId(1);
         return encodeIngressSystemFrame(buffer, offset, sourceId, -1, SystemFrame.GATEWAY_STARTED, payload,
+                                        encoder.encodedLength());
+    }
+
+    /** Encodes an ApplicationRegistered row, as {@code clusterctl load-topology} submits it. */
+    static int encodeIngressApplicationRegistered(final MutableDirectBuffer buffer, final int offset,
+                                                  final int applicationSourceId, final int groupId) {
+        final MutableDirectBuffer body = new ExpandableArrayBuffer(128);
+        final org.limitless.seqeron.sbe.frame.ApplicationRegisteredEncoder encoder =
+            new org.limitless.seqeron.sbe.frame.ApplicationRegisteredEncoder();
+        encoder.wrap(body, 0)
+            .applicationSourceId(applicationSourceId)
+            .applicationName("app-" + applicationSourceId)
+            .snapshot((short)0)
+            .groupId((short)groupId);
+        return encodeIngressSystemFrame(buffer, offset, 99, -1, SystemFrame.APPLICATION_REGISTERED, body,
+                                        encoder.encodedLength());
+    }
+
+    /**
+     * Encodes an ApplicationStarted, as a replica submits it before it acts, under header sourceId {@code sourceId}.
+     */
+    static int encodeIngressApplicationStarted(final MutableDirectBuffer buffer, final int offset, final int sourceId,
+                                               final int applicationSourceId, final int memberId, final long term) {
+        final MutableDirectBuffer body = new ExpandableArrayBuffer(64);
+        final org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder encoder =
+            new org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder();
+        encoder.wrap(body, 0).applicationSourceId(applicationSourceId).memberId(memberId).leadershipTermId(term);
+        return encodeIngressSystemFrame(buffer, offset, sourceId, -1, SystemFrame.APPLICATION_STARTED, body,
                                         encoder.encodedLength());
     }
 

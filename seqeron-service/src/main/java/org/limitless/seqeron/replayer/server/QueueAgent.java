@@ -117,7 +117,7 @@ final class QueueAgent implements AutoCloseable {
             while (running.get() && !failed) {
                 idle.idle(doWork());
             }
-        } catch (final RuntimeException ex) {
+        } catch (final Throwable ex) {
             fail("its duty cycle threw " + ex);
         }
     }

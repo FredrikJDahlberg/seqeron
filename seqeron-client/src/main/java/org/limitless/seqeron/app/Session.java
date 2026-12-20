@@ -49,6 +49,12 @@ final class Session implements AutoCloseable {
     /** An ephemeral port: one cluster session, and no port of its own to allocate. */
     static final String DEFAULT_EGRESS_CHANNEL = "aeron:udp?endpoint=localhost:0";
 
+    /**
+     * How long own frames may stand still on a live queue before the session is closed to settle them: half the
+     * queue's stall timeout, and far above the time a frame takes to reach the queue.
+     */
+    static final long INGRESS_LOSS_TIMEOUT_MS = 10 * FrameLayer.CLUSTER_HEARTBEAT_INTERVAL_MS;
+
     /** How often an attempt to replace a lost session begins while the façade allows it. */
     static final long RECONNECT_INTERVAL_MS = 1_000;
 
@@ -91,6 +97,12 @@ final class Session implements AutoCloseable {
 
         /** Whether this instance acts for its producer right now: a stall fences only one that does. */
         boolean isActing();
+
+        /**
+         * Whether frames an election or a closed session lost are resent (A-5). An instance that derives what it sends
+         * from the log says no: they are dropped, and it sends again what its state then lacks (A-10).
+         */
+        boolean resendsLost();
     }
 
     private final Dispatch dispatch;
@@ -102,6 +114,7 @@ final class Session implements AutoCloseable {
     private final GroupResolution groups;
     private final RecoveryStallFence recoveryStall;
     private final QueueStallFence queueStall;
+    private final IngressLossFence ingressLoss = new IngressLossFence(INGRESS_LOSS_TIMEOUT_MS);
     private final Payload payload = new Payload();
 
     private final long recoveryStallTimeoutMs;
@@ -275,8 +288,17 @@ final class Session implements AutoCloseable {
         }
         work += sender.pollEgress();
         sender.keepAlive();
-        work += pending.resendMissing(sender);
+        work += dispatch.resendsLost() ? pending.resendMissing(sender) : dropMissing();
         return work;
+    }
+
+    private int dropMissing() {
+        final int dropped = pending.dropMissing(sender);
+        if (dropped > 0) {
+            Logger.info(Logger.CoreComponent.Cluster, null,
+                        "%d unconfirmed frames are not resent: an election or a closed session lost them", dropped);
+        }
+        return dropped;
     }
 
     /**
@@ -312,9 +334,19 @@ final class Session implements AutoCloseable {
         }
     }
 
-    /** Send nothing new while this holds: an older term's frames are still unseen or unresent. */
+    /** Send nothing new while this holds: an older term's frames are still unseen, and neither resent nor dropped. */
     boolean isHolding() {
         return pending.isHolding();
+    }
+
+    /** Whether any frame this instance sent is not yet on its queue. */
+    boolean hasPending() {
+        return pending.size() > 0;
+    }
+
+    /** The cluster session the sender holds. */
+    long clusterSessionId() {
+        return sender.clusterSessionId();
     }
 
     boolean isCaughtUp() {
@@ -396,6 +428,16 @@ final class Session implements AutoCloseable {
             return;
         }
         final long nowMs = Clocks.monotonicMs();
+        if (hasSession() &&
+            ingressLoss.isLost(nowMs, receiver.isCaughtUp(), pending.size(), pending.settled(),
+                               sender.clusterSessionId())) {
+            // Replaced or fenced on the next cycle; either closes this session, whose SessionClosed settles the rest.
+            sessionFault = pending.size() + " own frames stood still for >" + INGRESS_LOSS_TIMEOUT_MS +
+                "ms while the queue was live";
+            Logger.error(Logger.CoreComponent.Cluster, Logger.CoreEventCode.ClusterSessionError, null,
+                         "closing cluster session %d: %s", sender.clusterSessionId(), sessionFault);
+            return;
+        }
         if (!receiver.isCaughtUp()) {
             if (recoveryStall.onNotCaughtUp(nowMs, receiver.lastClusterSeqNo())) {
                 stalled(ClusterError.RECOVERY_STALLED, Logger.CoreEventCode.RecoveryStalled,

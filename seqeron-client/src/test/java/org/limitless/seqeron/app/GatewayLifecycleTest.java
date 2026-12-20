@@ -76,6 +76,8 @@ class GatewayLifecycleTest {
         lifecycle.onGatewayActive(MY_ID);
         lifecycle.onCaughtUp();
         lifecycle.advance();
+        lifecycle.onGatewayStarted();
+        lifecycle.advance();
     }
 
     @Test
@@ -106,6 +108,8 @@ class GatewayLifecycleTest {
         assertTrue(lifecycle.onCaughtUp());
         assertFalse(lifecycle.onCaughtUp());
         assertEquals(1, lifecycle.advance());
+        lifecycle.onGatewayStarted();
+        assertEquals(1, lifecycle.advance());
         assertEquals(State.SERVING, lifecycle.state());
     }
 
@@ -127,6 +131,23 @@ class GatewayLifecycleTest {
     }
 
     @Test
+    void opensOnlyOnceItsOwnGatewayStartedIsOnTheQueue() {
+        loadTopology();
+        lifecycle.onGatewayActive(MY_ID);
+        lifecycle.onCaughtUp();
+        lifecycle.onGatewayStarted(); // a predecessor's, replayed or racing, before this one is placed
+        assertEquals(1, lifecycle.advance());
+        assertEquals(State.PASSIVE, lifecycle.state());
+        assertEquals(0, lifecycle.advance(), "placed, not yet seen: the predecessor's frames may still follow");
+        assertEquals(0, actions.count("open"));
+
+        lifecycle.onGatewayStarted();
+        assertEquals(1, lifecycle.advance());
+        assertEquals(State.SERVING, lifecycle.state());
+        assertEquals(List.of("GatewayStarted(" + MY_ID + ")", "open"), actions.calls);
+    }
+
+    @Test
     void doesNotOpenTheGateWhileGatewayStartedIsBackPressured() {
         actions.gatewayStartedLands = false;
         becomeServing();
@@ -134,6 +155,8 @@ class GatewayLifecycleTest {
         assertEquals(0, actions.count("open"));
 
         actions.gatewayStartedLands = true;
+        assertEquals(1, lifecycle.advance());
+        lifecycle.onGatewayStarted();
         assertEquals(1, lifecycle.advance());
         assertEquals(State.SERVING, lifecycle.state());
     }
@@ -196,6 +219,9 @@ class GatewayLifecycleTest {
         lifecycle.onGatewayActive(SIBLING_ID);
         lifecycle.onGatewayActive(MY_ID);
         assertEquals(1, lifecycle.advance());
+        assertEquals(State.PASSIVE, lifecycle.state(), "the last epoch's GatewayStarted opens nothing");
+        lifecycle.onGatewayStarted();
+        assertEquals(1, lifecycle.advance());
         assertEquals(State.SERVING, lifecycle.state());
         assertEquals(2, actions.count("GatewayStarted(" + MY_ID + ")"));
     }
@@ -236,6 +262,8 @@ class GatewayLifecycleTest {
         assertFalse(lifecycle.onSessionAcquired());
 
         lifecycle.onGatewayActive(MY_ID);
+        lifecycle.advance();
+        lifecycle.onGatewayStarted();
         lifecycle.advance();
         assertTrue(lifecycle.onSessionAcquired());
 
@@ -285,6 +313,8 @@ class GatewayLifecycleTest {
         assertEquals(State.REPLAYING, lifecycle.state());
 
         lifecycle.onCaughtUp();
+        assertEquals(1, lifecycle.advance());
+        lifecycle.onGatewayStarted();
         assertEquals(1, lifecycle.advance());
         assertEquals(List.of("GatewayStarted(" + MY_ID + ")", "open"), actions.calls);
     }

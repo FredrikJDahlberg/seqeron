@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# hop-gate-edge.sh — the gate-edge set, test 1b: does the hosted stub lose a command when the
-# leader is paused until it is deposed, and how long does the resend take (spec H-17), against the direct client, which
-# does not resend.
+# hop-gate-edge.sh — the gate-edge set, test 1b: what the hosted stub loses when the leader is
+# paused until it is deposed, and how long its gate is shut, against the direct client. Neither resends (spec A-10).
 #
 # Each run is a fresh cluster, and each repeat runs the arms in turn, in the opposite order every other repeat. Both
 # arms are off the cluster, on a gateway host on MULTIHOST_CLIENT, so the gate closes at the leadership change and
@@ -11,12 +10,12 @@
 # the fourth host), an app::Application on the gateway host's driver. The arm floods for HOP_EDGE_FLOOD_MS, the
 # leader's member is stopped (SIGSTOP) HOP_EDGE_BEFORE_S seconds into the flood for HOP_EDGE_PAUSE_S seconds, and the
 # bench ends once every marker it offered is sequenced, or HOP_EDGE_SETTLE_MS after the last that was. Its line, the
-# hosted host's epochDrops and retained count, and the members' queue comparison (hop-order-check.py) are a run's
+# hosted host's epochDrops, and the members' queue comparison (hop-order-check.py) are a run's
 # line in <results>/hop-edge-<stamp>.txt.
 #
-# A hosted run passes when nothing offered was lost, none was sequenced twice or out of order, the stub retains
-# nothing, the gate shut and reopened, and the host dropped at least one command at the edge (otherwise the edge
-# proved nothing). A direct run passes when none was sequenced twice or out of order and the gate shut and reopened;
+# A hosted run passes when none was sequenced twice or out of order, the gate shut and reopened, the host dropped at
+# least one command at the edge (otherwise the edge proved nothing), and at least as many were lost: a dropped command
+# must not come back. A direct run passes when none was sequenced twice or out of order and the gate shut and reopened;
 # its lost and declined counts are the baseline the hosted arm's drops are read against, and are not judged. A direct
 # client the cluster fences has no result and fails. Exits 1 if any run fails.
 #
@@ -79,7 +78,7 @@ number() {
 
 # run_arm <arm> <repeat> — one fresh cluster, one flood across the pause; prints the run's line and its order check.
 run_arm() {
-    local arm="$1" repeat="$2" old new out bench_pid bench_line retained="" drops="" host_line reasons=() verdict host_fields
+    local arm="$1" repeat="$2" old new out bench_pid bench_line drops="" host_line reasons=() verdict host_fields
     local host_opts=() bench_args=() lost
     mh_log "gate edge ${arm} ${repeat}/${REPEATS}: fresh cluster"
     cluster_up "${RESOURCES}/topology-test-hosted-quiet.xml"
@@ -124,7 +123,6 @@ run_arm() {
 
     bench_line="$(grep "^arm=${arm}-edge" "${out}" || echo "FAILED: $(tr '\n' '|' < "${out}")")"
     if [[ "${arm}" == hosted ]]; then
-        retained="$(number "$(grep '^retained=' "${out}" || true)" retained)"
         host_line="$(node "${MULTIHOST_CLIENT}" last-line gateway-host "queue:")"
         drops="$(number "${host_line}" epochDrops)"
     fi
@@ -139,9 +137,8 @@ run_arm() {
         (( $(number "${bench_line}" offered) < COUNT )) || reasons+=("flood ended at HOP_EDGE_COUNT")
         (( $(number "${bench_line}" edges) >= 1 )) || reasons+=("no gate edge")
         if [[ "${arm}" == hosted ]]; then
-            [[ "${lost}" == 0 ]] || reasons+=("lost ${lost}")
-            [[ "${retained:-x}" == 0 ]] || reasons+=("stub retains ${retained:-?}")
             (( ${drops:-0} > 0 )) || reasons+=("the host dropped nothing")
+            (( ${lost:-0} >= ${drops:-0} )) || reasons+=("lost ${lost:-?} of ${drops:-?} dropped")
         fi
     fi
     [[ "${new}" =~ ^[0-2]$ ]] || reasons+=("no new leader")
@@ -151,7 +148,7 @@ run_arm() {
         failures=$(( failures + 1 ))
     fi
     host_fields=""
-    [[ "${arm}" == hosted ]] && host_fields=" retained=${retained:-?} epoch_drops=${drops:-?}"
+    [[ "${arm}" == hosted ]] && host_fields=" epoch_drops=${drops:-?}"
     echo "edge repeat=${repeat} old_leader=${old} new_leader=${new} ${bench_line}${host_fields} verdict=${verdict}" \
         | tee -a "${RESULTS}"
     check_order "edge ${arm} repeat=${repeat}" | tee -a "${RESULTS}" || failures=$(( failures + 1 ))

@@ -9,9 +9,12 @@ namespace Org.Limitless.Seqeron.App;
 /// <para><b><c>GatewayActive</c> is a state assignment, not an event.</b> The last one naming any instance of this
 /// pair is in force, so this tracks rather than latches: a restarting instance replays superseded activations and
 /// must not re-activate itself off one.</para>
-/// <para><b><c>GatewayStarted</c> is published once per activation, and before the gate opens.</b> It makes the
-/// sequencer release the connections a predecessor left open; opening first would let this instance's own
-/// <c>ConnectionOpened</c> frames precede it and be released as stale.</para>
+/// <para><b><c>GatewayStarted</c> is published once per activation, and the gate opens when the queue shows it.</b>
+/// It makes the sequencer release the connections a predecessor left open; opening first would let this instance's
+/// own <c>ConnectionOpened</c> frames precede it and be released as stale. Once it is sequenced the sequencer refuses
+/// the predecessor's session, so every frame of that session that will ever be sequenced is already on this queue: a
+/// restarted instance that served on placing its frame would act before then, and send again what is still in
+/// flight.</para>
 /// <para><b>Standing down publishes nothing</b>, so to the cluster it looks like the process dying. The cluster
 /// session is kept and the instance can be activated again.</para>
 /// <para>Single-threaded. <c>GatewayLifecycle.java</c> and <c>app/detail/GatewayLifecycle.hpp</c> are its twins;
@@ -66,6 +69,7 @@ internal sealed class GatewayLifecycle
     private int _gatewaySourceId = Unresolved;
     private bool _activated;
     private bool _registered;
+    private bool _started;
 
     // The instance of this pair the last GatewayActive named, or SnapshotHeader.NoGateway.
     private int _activeGatewayId = SnapshotHeader.NoGateway;
@@ -129,10 +133,21 @@ internal sealed class GatewayLifecycle
             return;
         }
         _registered = false; // being asked back is a new epoch
+        _started = false;
         if (_state == State.Serving)
         {
             _state = State.Passive;
             _actions.CloseGate();
+        }
+    }
+
+    /// <summary>This instance's own <c>GatewayStarted</c> of the present activation came off the queue. One from
+    /// before it was placed, or another session's, is not this.</summary>
+    public void OnGatewayStarted()
+    {
+        if (_registered)
+        {
+            _started = true;
         }
     }
 
@@ -180,8 +195,8 @@ internal sealed class GatewayLifecycle
         return _state == State.Serving;
     }
 
-    /// <summary>One duty cycle: an activated, caught-up instance publishes <c>GatewayStarted</c>, then opens the
-    /// gate.</summary>
+    /// <summary>One duty cycle: an activated, caught-up instance publishes <c>GatewayStarted</c>, and opens the gate
+    /// once the queue shows it.</summary>
     /// <returns>work done</returns>
     public int Advance()
     {
@@ -196,8 +211,9 @@ internal sealed class GatewayLifecycle
                 return 0;
             }
             _registered = true;
+            return 1;
         }
-        if (!_actions.OpenGate())
+        if (!_started || !_actions.OpenGate())
         {
             return 0;
         }

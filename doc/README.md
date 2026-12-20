@@ -71,6 +71,7 @@ presents the measurements of 11 and 13 November.
 
 | record | status |
 | --- | --- |
+| [`plans/open-issues-plan.md`](records/plans/open-issues-plan.md) | 2026-11-25: what the reviews and plans leave open, with proposed solutions; 2.1, 2.2, 2.3 steps 1–4 and 2.4's first row implemented |
 | [`plans/disk-load-plan.md`](records/plans/disk-load-plan.md) | step 2a done (queues derived from the log), 3 and 4 in, 2b retired, 5 not implemented |
 | [`plans/queue-off-duty-cycle-plan.md`](records/plans/queue-off-duty-cycle-plan.md) | steps 1–5 implemented |
 | [`plans/snapshot-offload.md`](records/plans/snapshot-offload.md) | proposed; nothing implemented |

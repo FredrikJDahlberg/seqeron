@@ -237,7 +237,7 @@ public final class ReplayerService {
                 final int work = poll();
                 idleStrategy.idle(work);
             }
-        } catch (final RuntimeException ex) {
+        } catch (final Throwable ex) {
             fatalDutyCycleFailure(ex);
         }
         Logger.info(Logger.CoreComponent.ReplayerService, memberId, "shutting down");
@@ -249,7 +249,7 @@ public final class ReplayerService {
      * while nothing polls requests. It dies loudly and supervision restarts it; this server holds no state.
      * @param ex what killed the duty cycle
      */
-    private void fatalDutyCycleFailure(final RuntimeException ex) {
+    private void fatalDutyCycleFailure(final Throwable ex) {
         ready = false;
         readyCounter.set(0);
         Logger.fault(Logger.CoreComponent.ReplayerService, Logger.CoreEventCode.ReplayDutyCycleFailure, memberId,

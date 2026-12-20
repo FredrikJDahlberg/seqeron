@@ -19,7 +19,6 @@
 #include "org/limitless/seqeron/app/Payload.hpp"
 #include "org/limitless/seqeron/app/SnapshotListener.hpp"
 #include "org/limitless/seqeron/app/detail/GroupResolution.hpp"
-#include "org/limitless/seqeron/hosted/detail/RetainedCommands.hpp"
 #include "org/limitless/seqeron/protocol/ProxyProtocol.hpp"
 #include "org/limitless/seqeron/protocol/Publish.hpp"
 #include "org/limitless/seqeron/protocol/SeqeronCounters.hpp"
@@ -37,7 +36,6 @@
 #include "org_limitless_seqeron_sbe_hosted/MessageHeader.h"
 #include "org_limitless_seqeron_sbe_hosted/Payload.h"
 #include "org_limitless_seqeron_sbe_hosted/Publish.h"
-#include "org_limitless_seqeron_sbe_hosted/Resolved.h"
 #include "org_limitless_seqeron_sbe_hosted/RestoreRecord.h"
 #include "org_limitless_seqeron_sbe_hosted/SnapshotCut.h"
 #include "org_limitless_seqeron_sbe_hosted/SnapshotEnd.h"
@@ -67,7 +65,6 @@ inline constexpr std::int64_t ATTACH_RETRY_NS = 500'000'000LL;
 inline constexpr std::int64_t SEND_BOUND_NS = 10'000'000'000LL;
 inline constexpr std::int64_t DETACH_BOUND_NS = 1'000'000'000LL;
 inline constexpr std::uint16_t MAX_RECORD = 65535;
-inline constexpr int RESEND_PER_CYCLE = 64;
 
 inline std::int64_t nowNs()
 {
@@ -134,7 +131,6 @@ class ClientLink
             return attach();
         }
         const int work = m_events->poll(m_assembler.handler(), 16);
-        resendFlagged();
         // The image goes when the host closes the attachment, though it lives on (§17.6), and never comes when the
         // host closed it first. A fenced host exits; its counter or image going is not a failure of its own.
         const bool connected = m_events->isConnected();
@@ -195,12 +191,6 @@ class ClientLink
         return m_fenced;
     }
 
-    /** Publish commands kept for the host's report of their fate (H-17): undecided, or dropped and awaiting a resend. */
-    [[nodiscard]] std::size_t retainedCount() const noexcept
-    {
-        return m_retained.count();
-    }
-
     /** Commands the stub declined for want of room in H-5's window. */
     [[nodiscard]] std::int64_t windowDeclines() const noexcept
     {
@@ -221,12 +211,6 @@ class ClientLink
       m_hasCommands{ hasCommands }
     {
         m_out.resize(128 * 1024);
-    }
-
-    // H-17: an Application keeps the Publish commands it has offered until the host reports their fate.
-    void retainPublishes() noexcept
-    {
-        m_retains = true;
     }
 
     // Wraps a message with its block zeroed, so a field the caller leaves unset reads 0, never an earlier message's bytes.
@@ -269,13 +253,6 @@ class ClientLink
         {
             return protocol::Publish::Refused;
         }
-        if constexpr (std::is_same_v<Command, wire::Publish>)
-        {
-            if (m_retains && m_retained.blocksPublish(m_epoch))
-            {
-                return protocol::Publish::Declined;
-            }
-        }
         return offerWindowed<Command>(payloadLength, std::forward<Fill>(fill)) ? protocol::Publish::Published
                                                                                : protocol::Publish::Declined;
     }
@@ -286,12 +263,6 @@ class ClientLink
     {
         const std::int64_t length =
             static_cast<std::int64_t>(HEADER + Command::sbeBlockLength() + sizeof(std::uint32_t) + bodyLength);
-        constexpr bool numbered = std::is_same_v<Command, wire::Publish>;
-        const bool retains = numbered && m_retains;
-        if (retains && !m_retained.canRetain(static_cast<std::size_t>(length)))
-        {
-            return false;
-        }
         if (m_offeredBytes + length - retired() > m_window)
         {
             m_windowDeclines++;
@@ -299,12 +270,9 @@ class ClientLink
         }
         Command command;
         begin(command).epoch(m_epoch);
-        if constexpr (numbered)
+        if constexpr (std::is_same_v<Command, wire::Publish>)
         {
-            if (m_retains)
-            {
-                command.commandSeq(m_nextCommandSeq);
-            }
+            command.commandSeq(numbersPublishes() ? m_lastCommandSeq + 1 : 0);
         }
         fill(command);
         if (m_commands->offer(buffer(), 0, static_cast<aeron::util::index_t>(HEADER + command.encodedLength())) < 0)
@@ -312,9 +280,9 @@ class ClientLink
             return false;
         }
         m_offeredBytes += length;
-        if (retains)
+        if constexpr (std::is_same_v<Command, wire::Publish>)
         {
-            m_retained.retain(m_nextCommandSeq++, m_epoch, out(), static_cast<std::size_t>(length));
+            m_lastCommandSeq++;
         }
         return true;
     }
@@ -351,9 +319,13 @@ class ClientLink
     bool m_canPublish = false;
 
   private:
-    bool m_retains = false;
-    RetainedCommands m_retained;
-    std::int64_t m_nextCommandSeq = 1;
+    std::int64_t m_lastCommandSeq = 0;
+
+    // H-17: the host checks that an Application's Publish commands arrive without a gap or a repeat.
+    [[nodiscard]] bool numbersPublishes() const noexcept
+    {
+        return m_kind == wire::Kind::APPLICATION;
+    }
 
     Derived& self()
     {
@@ -468,13 +440,6 @@ class ClientLink
         m_retiredCounterId = attached.retiredCounterId();
         m_retiredRegistrationId = attached.retiredRegistrationId();
         m_window = attached.commandWindow();
-        if (m_retains)
-        {
-            // Twice the window: the commands the host holds and the copies resent after an edge, and one more.
-            const std::size_t smallest = HEADER + wire::Publish::sbeBlockLength() + sizeof(std::uint32_t);
-            const std::size_t arena = 2 * static_cast<std::size_t>(m_window) + smallest + protocol::MAX_PAYLOAD_LENGTH;
-            m_retained.reset(arena, arena / smallest + 1);
-        }
         m_hostHeartbeatId = attached.heartbeatCounterId();
         m_hostHeartbeatRegistrationId = attached.heartbeatRegistrationId();
         m_hostHeartbeatValue = m_aeron->countersReader().getCounterValue(m_hostHeartbeatId);
@@ -579,12 +544,6 @@ class ClientLink
             case wire::Dropped::sbeTemplateId():
                 onDropped(wire::Dropped(base, HEADER, length, blockLength, version));
                 break;
-            case wire::Resolved::sbeTemplateId():
-                if (m_retains)
-                {
-                    m_retained.resolved(wire::Resolved(base, HEADER, length, blockLength, version).through());
-                }
-                break;
             case wire::Fenced::sbeTemplateId(): {
                 wire::Fenced fenced(base, HEADER, length, blockLength, version);
                 m_fenced = true;
@@ -597,52 +556,13 @@ class ClientLink
         }
     }
 
-    // H-17: an epoch drop is resent when the gate reopens; a refusal is final and is the stub's fault to raise.
+    // H-17: a refusal is final, and the stub's to raise: its own checks (H-4) should have caught it.
     void onDropped(wire::Dropped dropped)
     {
-        if (!m_retains)
-        {
-            return;
-        }
-        if (dropped.reason() == wire::DropReason::REFUSED)
-        {
-            m_canPublish = false;
-            m_fenced = true;
-            m_listener.onFenced(app::ClusterError::ClientProtocol,
-                                "the host refused Publish commands the stub offered");
-            return;
-        }
-        m_retained.dropped(dropped.firstSeq(), dropped.lastSeq());
-    }
-
-    // H-17: once every command of an earlier epoch is decided, the dropped ones go again, in order, before any new one.
-    void resendFlagged()
-    {
-        if (!m_retains || !m_retained.hasFlagged() || !m_attached || !m_canPublish || m_fenced ||
-            m_retained.hasUndecidedBefore(m_epoch))
-        {
-            return;
-        }
-        for (int i = 0; i < RESEND_PER_CYCLE; i++)
-        {
-            const RetainedCommands::Flagged flagged = m_retained.flagged();
-            if (flagged.data == nullptr || !m_retained.canRetain(flagged.length) ||
-                m_offeredBytes + static_cast<std::int64_t>(flagged.length) - retired() > m_window)
-            {
-                return;
-            }
-            wire::Publish publish(flagged.data, HEADER, flagged.length, wire::Publish::sbeBlockLength(),
-                                  wire::Publish::sbeSchemaVersion());
-            publish.epoch(m_epoch).commandSeq(m_nextCommandSeq);
-            const aeron::concurrent::AtomicBuffer resend(reinterpret_cast<std::uint8_t*>(flagged.data),
-                                                         flagged.length);
-            if (m_commands->offer(resend, 0, static_cast<aeron::util::index_t>(flagged.length)) < 0)
-            {
-                return;
-            }
-            m_offeredBytes += static_cast<std::int64_t>(flagged.length);
-            m_retained.resent(m_nextCommandSeq++, m_epoch);
-        }
+        m_canPublish = false;
+        m_fenced = true;
+        m_listener.onFenced(app::ClusterError::ClientProtocol,
+                            "the host refused Publish command " + std::to_string(dropped.commandSeq()));
     }
 
     void onPayload(wire::Payload payload)

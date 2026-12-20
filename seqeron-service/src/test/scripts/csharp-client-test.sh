@@ -7,7 +7,9 @@
 #   A  UDP ingress from a follower's host, through PendingSends            confirm EXACT
 #   B  IPC ingress co-located with the leader (ConnectColocated)            confirm EXACT, no UDP fallback
 #   C  ConnectColocated on a follower, which never answers IPC ingress      confirm EXACT, after the UDP fallback
-#   D  the leader killed mid-stream, PendingSends beside an untracked control   tracked confirm EXACT
+#   D  the leader killed mid-stream, PendingSends beside an untracked control   tracked confirm EXACT;
+#      also an Application on each member, the leader's killed with it and the new leader's killed and started again,
+#      each going on from the last marker sequenced (spec A-10)                application EXACT
 #   E  a cold start on the new leader's node, replayed from groupSeqNo 1    follow CONTIGUOUS, >= 1 replay served
 #   F  a stopped tethered subscriber holds the queue, which the member skips   follow CONTIGUOUS past the skip
 #   G  the C# examples, built against the packed NuGet package: FollowStream and ColocatedApp echo their pings,
@@ -88,7 +90,7 @@ wait_for_count() {
   done
   return 1
 }
-verdict() { grep -hE 'confirm: (EXACT|NOT EXACT)|follow: |failed' "$LOG_DIR/$1.log" | tail -1; }
+verdict() { grep -hE '(confirm|application): (EXACT|NOT EXACT)|follow: |failed' "$LOG_DIR/$1.log" | tail -1; }
 
 rm -rf "$BASE_DIR" "$(aeron_dir 0)" "$(aeron_dir 1)" "$(aeron_dir 2)" 2>/dev/null
 
@@ -146,12 +148,24 @@ CONFIRM_PID=$!
 probe control confirm "$P" 35 --count "$COUNT" --pacing-micros "$PACING" --untracked &
 CONTROL_PID=$!
 BG_PIDS+=("$CONFIRM_PID" "$CONTROL_PID")
+# ColocatedApp's row, which nothing else runs before G. Enough markers to outlast the election and the second kill.
+APP_COUNT="${APPLICATION_COUNT:-100000}"
+application() { probe "$1" application "$2" "$3" --source-id 17 --count "$APP_COUNT" --pacing-micros 100; }
+declare -a APP_PIDS
+for m in 0 1 2; do
+  application "app-$m" "$m" $((40 + m)) &
+  APP_PIDS[$m]=$!
+  BG_PIDS+=("${APP_PIDS[$m]}")
+done
+APP_OK=1
+wait_for_log "$LOG_DIR/app-$L1.log" "application: leading" 30 || { echo "    no application leads"; APP_OK=0; }
 for f in confirm control; do
   wait_for_log "$LOG_DIR/$f.log" "confirm: sending" 30 || echo "$f producer never started"
 done
 sleep 1  # both mid-stream when the leader dies
 kill -9 "${SEQ_PIDS[$L1]}" 2>/dev/null
-echo "    SIGKILLed leader member $L1"
+pkill -9 -P "${APP_PIDS[$L1]}" 2>/dev/null   # the binary under the backgrounded function
+echo "    SIGKILLed leader member $L1 and its application"
 L2=""; W=0
 until [[ -n "$L2" ]]; do
   sleep 0.5; W=$((W+1))
@@ -162,21 +176,35 @@ until [[ -n "$L2" ]]; do
   ((W>120)) && { echo "no new leader emerged"; break; }
 done
 echo "    new leader member $L2"
+L2="${L2:-$P}"
+wait_for_log "$LOG_DIR/app-$L2.log" "application: leading" 30 || { echo "    no application took over"; APP_OK=0; }
+sleep 1
+grep -q "application: EXACT" "$LOG_DIR/app-$L2.log" && { echo "    the markers ran out before the kill"; APP_OK=0; }
+pkill -9 -P "${APP_PIDS[$L2]}" 2>/dev/null
+application app-restarted "$L2" 43 &
+APP_PIDS[$L2]=$!
+BG_PIDS+=("${APP_PIDS[$L2]}")
 wait "$CONFIRM_PID"; D_RC=$?
 wait "$CONTROL_PID"
+for m in 0 1 2; do
+  [[ "$m" == "$L1" ]] && continue
+  wait "${APP_PIDS[$m]}" || { echo "    the application on member $m did not see every marker once"; APP_OK=0; }
+done
+grep -q "application: leading, resumes after [1-9]" "$LOG_DIR/app-restarted.log" ||
+  { echo "    the restarted application did not resume"; APP_OK=0; }
+echo "    application  : $(verdict app-restarted)"
 echo "    PendingSends : $(verdict confirm)"
 echo "    control      : $(verdict control)"
 
 echo "=== E: cold start on new leader $L2"
 sleep 3  # let the new leader settle
-probe follow follow "${L2:-$P}" 36 --live-seconds 5; E_RC=$?
+probe follow follow "$L2" 36 --live-seconds 5; E_RC=$?
 echo "    $(verdict follow)"
 # The Replayer names a client by the id it requests replays as, which the client logs at start.
 REPLY_ID=$(grep -oE "requests replays as client [0-9]+" "$LOG_DIR/follow.log" | grep -oE "[0-9]+$" | tail -1)
-REPLAYS=$(grep -c "replay for client ${REPLY_ID:-none}:" "$LOG_DIR/seq-${L2:-$P}.log")
+REPLAYS=$(grep -c "replay for client ${REPLY_ID:-none}:" "$LOG_DIR/seq-$L2.log")
 echo "    replays served to client 36: $REPLAYS"
 
-L2="${L2:-$P}"
 # Before G loads the snapshot policy, whose rounds may trim L2's history from groupSeqNo 1. The flood and the frames
 # after it are all on the default queue, so a follow that heals the skip dispatches every one of them.
 echo "=== F: a stopped tethered subscriber on member $L2's queue"
@@ -296,11 +324,11 @@ echo "    $(verdict walk)"
 REJECTED=$(cat "$LOG_DIR"/seq-*.log | grep -cE "skipping (malformed )?ingress message")
 echo "=== ingress frames rejected by the sequencer: $REJECTED"
 
-if ((A_RC == 0 && B_RC == 0 && B_FELL_BACK == 0 && C_RC == 0 && C_FELL_BACK == 1 && D_RC == 0 && E_RC == 0 &&
+if ((A_RC == 0 && B_RC == 0 && B_FELL_BACK == 0 && C_RC == 0 && C_FELL_BACK == 1 && D_RC == 0 && APP_OK == 1 && E_RC == 0 &&
       REPLAYS >= 1 && F_OK == 1 && G_OK == 1 && H_OK == 1 && I_OK == 1 && REJECTED == 0)); then
   echo "C# CLIENT TEST: PASS"; exit 0
 else
-  echo "C# CLIENT TEST: FAIL (A=$A_RC B=$B_RC/fallback $B_FELL_BACK C=$C_RC/fallback $C_FELL_BACK D=$D_RC E=$E_RC" \
+  echo "C# CLIENT TEST: FAIL (A=$A_RC B=$B_RC/fallback $B_FELL_BACK C=$C_RC/fallback $C_FELL_BACK D=$D_RC/application $APP_OK E=$E_RC" \
        "replays=$REPLAYS F=$F_OK G=$G_OK H=$H_OK I=$I_OK rejected=$REJECTED)"
   exit 1
 fi

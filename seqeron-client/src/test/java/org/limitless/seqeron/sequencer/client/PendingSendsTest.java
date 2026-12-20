@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.protocol.SystemFrame;
 import org.limitless.seqeron.replayer.client.SequencedEvents;
+import org.limitless.seqeron.sbe.frame.ApplicationStartedEncoder;
 import org.limitless.seqeron.sequencer.client.IngressSender;
 
 /**
@@ -433,5 +434,118 @@ class PendingSendsTest {
         arrive(OWN + 1, 3);
         assertEquals(0, pending.size());
         assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("settled moves with each frame seen and each one resent, and stands still while the oldest waits")
+    void settledCountsFramesSeenAndResent() {
+        final FakeSender sender = new FakeSender(2);
+        send(OWN, 1, 1);
+        send(OWN, 1, 2);
+        assertEquals(0, pending.settled());
+        arrive(OWN, 1);
+        assertEquals(1, pending.settled());
+        arrive(SIBLING, 7);
+        assertEquals(1, pending.settled(), "a sibling's frame settles nothing");
+        pending.onLeadershipChanged(2);
+        pending.onNewLeader(2);
+        assertEquals(1, pending.resendMissing(sender));
+        assertEquals(2, pending.settled());
+        arrive(OWN, 2);
+        assertEquals(3, pending.settled());
+    }
+
+    @Test
+    @DisplayName("an ApplicationStarted pending at a LeadershipChanged is dropped, and the frames behind it are resent")
+    void anApplicationStartedIsDroppedAtALeadershipChange() {
+        final FakeSender sender = new FakeSender(2);
+        trackApplicationStarted(OWN, 1);
+        send(OWN, 1, 2);
+        pending.onLeadershipChanged(2);
+        assertEquals(1, pending.size(), "dropped at once");
+        pending.onNewLeader(2);
+        assertEquals(1, pending.resendMissing(sender), "only the frame behind it");
+        assertEquals(1, pending.size());
+        arrive(OWN, 2);
+        assertEquals(0, pending.size());
+        assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("an ApplicationStarted missing with its closed session is dropped, not resent")
+    void anApplicationStartedMissingWithItsSessionIsDropped() {
+        final FakeSender sender = new FakeSender(1);
+        trackApplicationStarted(OWN, 1);
+        sessionClosed(OWN);
+        sender.session = OWN + 1;
+        assertEquals(0, pending.resendMissing(sender));
+        assertEquals(0, pending.size());
+    }
+
+    @Test
+    @DisplayName("dropMissing forgets what a leader change lost, sends nothing, and keeps a frame of the new term")
+    void droppedAtALeadershipChange() {
+        final FakeSender sender = new FakeSender(2);
+        send(OWN, 1, 1);
+        send(OWN, 1, 2);
+        send(OWN, 2, 3);
+        pending.onLeadershipChanged(2);
+        assertEquals(2, pending.dropMissing(sender));
+        assertEquals(List.of(), sender.sent);
+        assertEquals(2, pending.settled());
+        assertEquals(1, pending.size(), "the frame of the new term may still arrive");
+        assertFalse(pending.isHolding());
+        arrive(OWN, 3);
+        assertEquals(0, pending.size());
+        assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("dropMissing leaves an unsettled frame pending: nothing is dropped before its boundary is on the queue")
+    void notDroppedBeforeTheBoundary() {
+        final FakeSender sender = new FakeSender(2);
+        send(OWN, 1, 1);
+        pending.onNewLeader(2);
+        assertEquals(0, pending.dropMissing(sender));
+        assertTrue(pending.isHolding());
+        arrive(OWN, 1);
+        assertEquals(0, pending.size());
+        assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("dropMissing waits for the sender to have the new term, holding ingress until then")
+    void notDroppedBeforeTheNewLeader() {
+        final FakeSender sender = new FakeSender(1);
+        send(OWN, 1, 1);
+        pending.onLeadershipChanged(2);
+        assertEquals(0, pending.dropMissing(sender));
+        assertTrue(pending.isHolding());
+        sender.term = 2;
+        assertEquals(1, pending.dropMissing(sender));
+        assertFalse(pending.isHolding());
+    }
+
+    @Test
+    @DisplayName("dropMissing forgets what a closed session lost once another replaces it, its ApplicationStarted uncounted")
+    void droppedWithAClosedSession() {
+        final FakeSender sender = new FakeSender(1);
+        trackApplicationStarted(OWN, 1);
+        send(OWN, 1, 1);
+        sessionClosed(OWN);
+        assertEquals(0, pending.dropMissing(sender), "the sender still holds the closed session");
+        assertEquals(2, pending.size());
+        sender.session = OWN + 1;
+        assertEquals(1, pending.dropMissing(sender));
+        assertEquals(0, pending.size());
+        assertEquals(List.of(), sender.sent);
+    }
+
+    private void trackApplicationStarted(final long session, final long term) {
+        final UnsafeBuffer started = new UnsafeBuffer(new byte[ApplicationStartedEncoder.BLOCK_LENGTH]);
+        pending.track(frame,
+                      envelope.wrap(frame, 1, 2, session, SystemFrame.APPLICATION_STARTED, started,
+                                    ApplicationStartedEncoder.BLOCK_LENGTH),
+                      session, term);
     }
 }

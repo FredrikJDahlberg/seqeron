@@ -74,6 +74,8 @@ public class GatewayLifecycleTest
         _lifecycle.OnGatewayActive(MyId);
         _lifecycle.OnCaughtUp();
         _lifecycle.Advance();
+        _lifecycle.OnGatewayStarted();
+        _lifecycle.Advance();
     }
 
     [Fact]
@@ -107,6 +109,8 @@ public class GatewayLifecycleTest
         Assert.True(_lifecycle.OnCaughtUp());
         Assert.False(_lifecycle.OnCaughtUp());
         Assert.Equal(1, _lifecycle.Advance());
+        _lifecycle.OnGatewayStarted();
+        Assert.Equal(1, _lifecycle.Advance());
         Assert.Equal(State.Serving, _lifecycle.CurrentState);
     }
 
@@ -130,6 +134,24 @@ public class GatewayLifecycleTest
     }
 
     [Fact]
+    public void OpensOnlyOnceItsOwnGatewayStartedIsOnTheQueue()
+    {
+        LoadTopology();
+        _lifecycle.OnGatewayActive(MyId);
+        _lifecycle.OnCaughtUp();
+        _lifecycle.OnGatewayStarted(); // a predecessor's, replayed or racing, before this one is placed
+        Assert.Equal(1, _lifecycle.Advance());
+        Assert.Equal(State.Passive, _lifecycle.CurrentState);
+        Assert.Equal(0, _lifecycle.Advance()); // placed, not yet seen: the predecessor's frames may still follow
+        Assert.Equal(0, _actions.Count("open"));
+
+        _lifecycle.OnGatewayStarted();
+        Assert.Equal(1, _lifecycle.Advance());
+        Assert.Equal(State.Serving, _lifecycle.CurrentState);
+        Assert.Equal(new List<string> { $"GatewayStarted({MyId})", "open" }, _actions.Calls);
+    }
+
+    [Fact]
     public void DoesNotOpenTheGateWhileGatewayStartedIsBackPressured()
     {
         _actions.GatewayStartedLands = false;
@@ -138,6 +160,8 @@ public class GatewayLifecycleTest
         Assert.Equal(0, _actions.Count("open"));
 
         _actions.GatewayStartedLands = true;
+        Assert.Equal(1, _lifecycle.Advance());
+        _lifecycle.OnGatewayStarted();
         Assert.Equal(1, _lifecycle.Advance());
         Assert.Equal(State.Serving, _lifecycle.CurrentState);
     }
@@ -206,6 +230,9 @@ public class GatewayLifecycleTest
         _lifecycle.OnGatewayActive(SiblingId);
         _lifecycle.OnGatewayActive(MyId);
         Assert.Equal(1, _lifecycle.Advance());
+        Assert.Equal(State.Passive, _lifecycle.CurrentState); // the last epoch's GatewayStarted opens nothing
+        _lifecycle.OnGatewayStarted();
+        Assert.Equal(1, _lifecycle.Advance());
         Assert.Equal(State.Serving, _lifecycle.CurrentState);
         Assert.Equal(2, _actions.Count($"GatewayStarted({MyId})"));
     }
@@ -250,6 +277,8 @@ public class GatewayLifecycleTest
         Assert.False(_lifecycle.OnSessionAcquired());
 
         _lifecycle.OnGatewayActive(MyId);
+        _lifecycle.Advance();
+        _lifecycle.OnGatewayStarted();
         _lifecycle.Advance();
         Assert.True(_lifecycle.OnSessionAcquired());
 
@@ -302,6 +331,8 @@ public class GatewayLifecycleTest
         Assert.Equal(State.Replaying, _lifecycle.CurrentState);
 
         _lifecycle.OnCaughtUp();
+        Assert.Equal(1, _lifecycle.Advance());
+        _lifecycle.OnGatewayStarted();
         Assert.Equal(1, _lifecycle.Advance());
         Assert.Equal(new List<string> { $"GatewayStarted({MyId})", "open" }, _actions.Calls);
     }

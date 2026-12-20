@@ -48,6 +48,9 @@ final class SnapshotTaker implements SnapshotRestoreHandler {
     /** The round confirmed and not yet told to the Replayer, or 0; told once its file is durable. */
     private long pendingConfirmed;
     private boolean serialized;
+    /** Whether the round's end is this instance's to place, until another takes the role. */
+    private boolean publisher;
+    /** Whether that end is still to be placed. */
     private boolean publishing;
     private int recordCount;
     private long length;
@@ -100,6 +103,7 @@ final class SnapshotTaker implements SnapshotRestoreHandler {
      */
     void onSnapshotStarted(final long startedRound, final long cutClusterSeqNo, final long cutPosition,
                            final long cutTimestampNs, final SnapshotHeader header, final boolean mayPublish) {
+        publisher = false;
         publishing = false;
         serialized = false;
         if (!participating || header.encodedLength() > SnapshotFormat.MAX_RECORD_LENGTH) {
@@ -124,6 +128,7 @@ final class SnapshotTaker implements SnapshotRestoreHandler {
         }
         store.commit(recordCount, length, crc.getValue(), listener.formatVersion());
         serialized = true;
+        publisher = mayPublish;
         publishing = mayPublish;
     }
 
@@ -177,7 +182,16 @@ final class SnapshotTaker implements SnapshotRestoreHandler {
 
     /** This instance may no longer publish this round: another took the role. It does not resume. */
     void stopPublishing() {
+        publisher = false;
         publishing = false;
+    }
+
+    /**
+     * An application's gate opened, so everything it had sent is on the queue or lost, and a lost one is not resent
+     * (A-10): the publisher of a round whose end it has not seen places that end again.
+     */
+    void onGateOpened() {
+        publishing = serialized && publisher;
     }
 
     boolean isPublishing() {

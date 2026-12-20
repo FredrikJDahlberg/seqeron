@@ -1,6 +1,6 @@
 /* Generated SBE (Simple Binary Encoding) message codec */
-#ifndef _ORG_LIMITLESS_SEQERON_SBE_HOSTED_RESOLVED_CXX_H_
-#define _ORG_LIMITLESS_SEQERON_SBE_HOSTED_RESOLVED_CXX_H_
+#ifndef _ORG_LIMITLESS_SEQERON_SBE_FRAME_APPLICATIONSTARTED_CXX_H_
+#define _ORG_LIMITLESS_SEQERON_SBE_FRAME_APPLICATIONSTARTED_CXX_H_
 
 #if __cplusplus >= 201103L
 #  define SBE_CONSTEXPR constexpr
@@ -92,20 +92,20 @@
 #define SBE_NULLVALUE_UINT64 (std::numeric_limits<std::uint64_t>::max)()
 
 
-#include "Refusal.h"
-#include "DropReason.h"
+#include "UnsequencedHeader.h"
+#include "UnsequencedSystemHeader.h"
 #include "MessageHeader.h"
-#include "Kind.h"
-#include "GroupSizeEncoding.h"
+#include "SequencedHeader.h"
+#include "SequencedSystemHeader.h"
 #include "VarDataEncoding.h"
 
 namespace org {
 namespace limitless {
 namespace seqeron {
 namespace sbe {
-namespace hosted {
+namespace frame {
 
-class Resolved
+class ApplicationStarted
 {
 private:
     char *m_buffer = nullptr;
@@ -121,11 +121,11 @@ private:
     }
 
 public:
-    static constexpr std::uint16_t SBE_BLOCK_LENGTH = static_cast<std::uint16_t>(8);
-    static constexpr std::uint16_t SBE_TEMPLATE_ID = static_cast<std::uint16_t>(21);
-    static constexpr std::uint16_t SBE_SCHEMA_ID = static_cast<std::uint16_t>(218);
+    static constexpr std::uint16_t SBE_BLOCK_LENGTH = static_cast<std::uint16_t>(16);
+    static constexpr std::uint16_t SBE_TEMPLATE_ID = static_cast<std::uint16_t>(33);
+    static constexpr std::uint16_t SBE_SCHEMA_ID = static_cast<std::uint16_t>(210);
     static constexpr std::uint16_t SBE_SCHEMA_VERSION = static_cast<std::uint16_t>(0);
-    static constexpr const char* SBE_SEMANTIC_VERSION = "";
+    static constexpr const char* SBE_SEMANTIC_VERSION = "1.0";
 
     enum MetaAttribute
     {
@@ -146,9 +146,9 @@ public:
 
     using messageHeader = MessageHeader;
 
-    Resolved() = default;
+    ApplicationStarted() = default;
 
-    Resolved(
+    ApplicationStarted(
         char *buffer,
         const std::uint64_t offset,
         const std::uint64_t bufferLength,
@@ -163,23 +163,23 @@ public:
     {
     }
 
-    Resolved(char *buffer, const std::uint64_t bufferLength) :
-        Resolved(buffer, 0, bufferLength, sbeBlockLength(), sbeSchemaVersion())
+    ApplicationStarted(char *buffer, const std::uint64_t bufferLength) :
+        ApplicationStarted(buffer, 0, bufferLength, sbeBlockLength(), sbeSchemaVersion())
     {
     }
 
-    Resolved(
+    ApplicationStarted(
         char *buffer,
         const std::uint64_t bufferLength,
         const std::uint64_t actingBlockLength,
         const std::uint64_t actingVersion) :
-        Resolved(buffer, 0, bufferLength, actingBlockLength, actingVersion)
+        ApplicationStarted(buffer, 0, bufferLength, actingBlockLength, actingVersion)
     {
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint16_t sbeBlockLength() SBE_NOEXCEPT
     {
-        return static_cast<std::uint16_t>(8);
+        return static_cast<std::uint16_t>(16);
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t sbeBlockAndHeaderLength() SBE_NOEXCEPT
@@ -189,12 +189,12 @@ public:
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint16_t sbeTemplateId() SBE_NOEXCEPT
     {
-        return static_cast<std::uint16_t>(21);
+        return static_cast<std::uint16_t>(33);
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint16_t sbeSchemaId() SBE_NOEXCEPT
     {
-        return static_cast<std::uint16_t>(218);
+        return static_cast<std::uint16_t>(210);
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint16_t sbeSchemaVersion() SBE_NOEXCEPT
@@ -204,7 +204,7 @@ public:
 
     SBE_NODISCARD static const char *sbeSemanticVersion() SBE_NOEXCEPT
     {
-        return "";
+        return "1.0";
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR const char *sbeSemanticType() SBE_NOEXCEPT
@@ -217,7 +217,7 @@ public:
         return m_offset;
     }
 
-    Resolved &wrapForEncode(char *buffer, const std::uint64_t offset, const std::uint64_t bufferLength)
+    ApplicationStarted &wrapForEncode(char *buffer, const std::uint64_t offset, const std::uint64_t bufferLength)
     {
         m_buffer = buffer;
         m_bufferLength = bufferLength;
@@ -228,7 +228,7 @@ public:
         return *this;
     }
 
-    Resolved &wrapAndApplyHeader(char *buffer, const std::uint64_t offset, const std::uint64_t bufferLength)
+    ApplicationStarted &wrapAndApplyHeader(char *buffer, const std::uint64_t offset, const std::uint64_t bufferLength)
     {
         messageHeader hdr(buffer, offset, bufferLength, sbeSchemaVersion());
 
@@ -247,7 +247,7 @@ public:
         return *this;
     }
 
-    Resolved &wrapForDecode(
+    ApplicationStarted &wrapForDecode(
         char *buffer,
         const std::uint64_t offset,
         const std::uint64_t actingBlockLength,
@@ -263,7 +263,7 @@ public:
         return *this;
     }
 
-    Resolved &sbeRewind()
+    ApplicationStarted &sbeRewind()
     {
         return wrapForDecode(m_buffer, m_offset, m_actingBlockLength, m_actingVersion, m_bufferLength);
     }
@@ -295,7 +295,7 @@ public:
 
     SBE_NODISCARD std::uint64_t decodeLength() const
     {
-        Resolved skipper(m_buffer, m_offset, m_bufferLength, m_actingBlockLength, m_actingVersion);
+        ApplicationStarted skipper(m_buffer, m_offset, m_bufferLength, m_actingBlockLength, m_actingVersion);
         skipper.skip();
         return skipper.encodedLength();
     }
@@ -320,7 +320,7 @@ public:
         return m_actingVersion;
     }
 
-    SBE_NODISCARD static const char *throughMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
+    SBE_NODISCARD static const char *applicationSourceIdMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
     {
         switch (metaAttribute)
         {
@@ -329,65 +329,191 @@ public:
         }
     }
 
-    static SBE_CONSTEXPR std::uint16_t throughId() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::uint16_t applicationSourceIdId() SBE_NOEXCEPT
     {
-        return 1;
+        return 20046;
     }
 
-    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t throughSinceVersion() SBE_NOEXCEPT
+    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t applicationSourceIdSinceVersion() SBE_NOEXCEPT
     {
         return 0;
     }
 
-    SBE_NODISCARD bool throughInActingVersion() SBE_NOEXCEPT
+    SBE_NODISCARD bool applicationSourceIdInActingVersion() SBE_NOEXCEPT
     {
         return true;
     }
 
-    SBE_NODISCARD static SBE_CONSTEXPR std::size_t throughEncodingOffset() SBE_NOEXCEPT
+    SBE_NODISCARD static SBE_CONSTEXPR std::size_t applicationSourceIdEncodingOffset() SBE_NOEXCEPT
     {
         return 0;
     }
 
-    static SBE_CONSTEXPR std::int64_t throughNullValue() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int32_t applicationSourceIdNullValue() SBE_NOEXCEPT
     {
-        return SBE_NULLVALUE_INT64;
+        return SBE_NULLVALUE_INT32;
     }
 
-    static SBE_CONSTEXPR std::int64_t throughMinValue() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int32_t applicationSourceIdMinValue() SBE_NOEXCEPT
     {
-        return INT64_C(-9223372036854775807);
+        return INT32_C(-2147483647);
     }
 
-    static SBE_CONSTEXPR std::int64_t throughMaxValue() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int32_t applicationSourceIdMaxValue() SBE_NOEXCEPT
     {
-        return INT64_C(9223372036854775807);
+        return INT32_C(2147483647);
     }
 
-    static SBE_CONSTEXPR std::size_t throughEncodingLength() SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::size_t applicationSourceIdEncodingLength() SBE_NOEXCEPT
+    {
+        return 4;
+    }
+
+    SBE_NODISCARD std::int32_t applicationSourceId() const SBE_NOEXCEPT
+    {
+        std::int32_t val;
+        std::memcpy(&val, m_buffer + m_offset + 0, sizeof(std::int32_t));
+        return SBE_LITTLE_ENDIAN_ENCODE_32(val);
+    }
+
+    ApplicationStarted &applicationSourceId(const std::int32_t value) SBE_NOEXCEPT
+    {
+        std::int32_t val = SBE_LITTLE_ENDIAN_ENCODE_32(value);
+        std::memcpy(m_buffer + m_offset + 0, &val, sizeof(std::int32_t));
+        return *this;
+    }
+
+    SBE_NODISCARD static const char *memberIdMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
+    {
+        switch (metaAttribute)
+        {
+            case MetaAttribute::PRESENCE: return "required";
+            default: return "";
+        }
+    }
+
+    static SBE_CONSTEXPR std::uint16_t memberIdId() SBE_NOEXCEPT
+    {
+        return 20062;
+    }
+
+    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t memberIdSinceVersion() SBE_NOEXCEPT
+    {
+        return 0;
+    }
+
+    SBE_NODISCARD bool memberIdInActingVersion() SBE_NOEXCEPT
+    {
+        return true;
+    }
+
+    SBE_NODISCARD static SBE_CONSTEXPR std::size_t memberIdEncodingOffset() SBE_NOEXCEPT
+    {
+        return 4;
+    }
+
+    static SBE_CONSTEXPR std::int32_t memberIdNullValue() SBE_NOEXCEPT
+    {
+        return SBE_NULLVALUE_INT32;
+    }
+
+    static SBE_CONSTEXPR std::int32_t memberIdMinValue() SBE_NOEXCEPT
+    {
+        return INT32_C(-2147483647);
+    }
+
+    static SBE_CONSTEXPR std::int32_t memberIdMaxValue() SBE_NOEXCEPT
+    {
+        return INT32_C(2147483647);
+    }
+
+    static SBE_CONSTEXPR std::size_t memberIdEncodingLength() SBE_NOEXCEPT
+    {
+        return 4;
+    }
+
+    SBE_NODISCARD std::int32_t memberId() const SBE_NOEXCEPT
+    {
+        std::int32_t val;
+        std::memcpy(&val, m_buffer + m_offset + 4, sizeof(std::int32_t));
+        return SBE_LITTLE_ENDIAN_ENCODE_32(val);
+    }
+
+    ApplicationStarted &memberId(const std::int32_t value) SBE_NOEXCEPT
+    {
+        std::int32_t val = SBE_LITTLE_ENDIAN_ENCODE_32(value);
+        std::memcpy(m_buffer + m_offset + 4, &val, sizeof(std::int32_t));
+        return *this;
+    }
+
+    SBE_NODISCARD static const char *leadershipTermIdMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
+    {
+        switch (metaAttribute)
+        {
+            case MetaAttribute::PRESENCE: return "required";
+            default: return "";
+        }
+    }
+
+    static SBE_CONSTEXPR std::uint16_t leadershipTermIdId() SBE_NOEXCEPT
+    {
+        return 20048;
+    }
+
+    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t leadershipTermIdSinceVersion() SBE_NOEXCEPT
+    {
+        return 0;
+    }
+
+    SBE_NODISCARD bool leadershipTermIdInActingVersion() SBE_NOEXCEPT
+    {
+        return true;
+    }
+
+    SBE_NODISCARD static SBE_CONSTEXPR std::size_t leadershipTermIdEncodingOffset() SBE_NOEXCEPT
     {
         return 8;
     }
 
-    SBE_NODISCARD std::int64_t through() const SBE_NOEXCEPT
+    static SBE_CONSTEXPR std::int64_t leadershipTermIdNullValue() SBE_NOEXCEPT
+    {
+        return SBE_NULLVALUE_INT64;
+    }
+
+    static SBE_CONSTEXPR std::int64_t leadershipTermIdMinValue() SBE_NOEXCEPT
+    {
+        return INT64_C(-9223372036854775807);
+    }
+
+    static SBE_CONSTEXPR std::int64_t leadershipTermIdMaxValue() SBE_NOEXCEPT
+    {
+        return INT64_C(9223372036854775807);
+    }
+
+    static SBE_CONSTEXPR std::size_t leadershipTermIdEncodingLength() SBE_NOEXCEPT
+    {
+        return 8;
+    }
+
+    SBE_NODISCARD std::int64_t leadershipTermId() const SBE_NOEXCEPT
     {
         std::int64_t val;
-        std::memcpy(&val, m_buffer + m_offset + 0, sizeof(std::int64_t));
+        std::memcpy(&val, m_buffer + m_offset + 8, sizeof(std::int64_t));
         return SBE_LITTLE_ENDIAN_ENCODE_64(val);
     }
 
-    Resolved &through(const std::int64_t value) SBE_NOEXCEPT
+    ApplicationStarted &leadershipTermId(const std::int64_t value) SBE_NOEXCEPT
     {
         std::int64_t val = SBE_LITTLE_ENDIAN_ENCODE_64(value);
-        std::memcpy(m_buffer + m_offset + 0, &val, sizeof(std::int64_t));
+        std::memcpy(m_buffer + m_offset + 8, &val, sizeof(std::int64_t));
         return *this;
     }
 
 template<typename CharT, typename Traits>
 friend std::basic_ostream<CharT, Traits> & operator << (
-    std::basic_ostream<CharT, Traits> &builder, const Resolved &_writer)
+    std::basic_ostream<CharT, Traits> &builder, const ApplicationStarted &_writer)
 {
-    Resolved writer(
+    ApplicationStarted writer(
         _writer.m_buffer,
         _writer.m_offset,
         _writer.m_bufferLength,
@@ -395,13 +521,21 @@ friend std::basic_ostream<CharT, Traits> & operator << (
         _writer.m_actingVersion);
 
     builder << '{';
-    builder << R"("Name": "Resolved", )";
+    builder << R"("Name": "ApplicationStarted", )";
     builder << R"("sbeTemplateId": )";
     builder << writer.sbeTemplateId();
     builder << ", ";
 
-    builder << R"("through": )";
-    builder << +writer.through();
+    builder << R"("applicationSourceId": )";
+    builder << +writer.applicationSourceId();
+
+    builder << ", ";
+    builder << R"("memberId": )";
+    builder << +writer.memberId();
+
+    builder << ", ";
+    builder << R"("leadershipTermId": )";
+    builder << +writer.leadershipTermId();
 
     builder << '}';
 

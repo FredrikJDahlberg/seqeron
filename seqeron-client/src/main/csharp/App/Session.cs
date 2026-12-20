@@ -34,6 +34,10 @@ internal sealed class Session : IDisposable
     /// <summary>Frames in flight between a publish and the queue; far above what one round trip holds.</summary>
     internal const int DefaultPendingCapacity = 1024;
 
+    /// <summary>How long own frames may stand still on a live queue before the session is closed to settle them: half
+    /// the queue's stall timeout, and far above the time a frame takes to reach the queue.</summary>
+    internal const long IngressLossTimeoutMs = 10 * FrameLayer.ClusterHeartbeatIntervalMs;
+
     /// <summary>How often an attempt to replace a lost session begins while the façade allows it.</summary>
     internal const long ReconnectIntervalMs = 1_000;
 
@@ -79,6 +83,11 @@ internal sealed class Session : IDisposable
         /// <summary>Whether this instance acts for its producer right now: a stall fences only one that
         /// does.</summary>
         bool IsActing();
+
+        /// <summary>Whether frames an election or a closed session lost are resent (A-5). An instance that derives what
+        /// it sends from the log says no: they are dropped, and it sends again what its state then lacks
+        /// (A-10).</summary>
+        bool ResendsLost { get; }
     }
 
     private readonly IDispatch _dispatch;
@@ -89,6 +98,7 @@ internal sealed class Session : IDisposable
     private readonly GroupResolution _groups;
     private readonly RecoveryStallFence _recoveryStall;
     private readonly QueueStallFence _queueStall;
+    private readonly IngressLossFence _ingressLoss = new IngressLossFence(IngressLossTimeoutMs);
     private readonly Payload _payload = new Payload();
 
     private readonly long _recoveryStallTimeoutMs;
@@ -262,8 +272,19 @@ internal sealed class Session : IDisposable
         }
         work += _sender.PollEgress();
         _sender.KeepAlive();
-        work += _pending.ResendMissing(_sender);
+        work += _dispatch.ResendsLost ? _pending.ResendMissing(_sender) : DropMissing();
         return work;
+    }
+
+    private int DropMissing()
+    {
+        int dropped = _pending.DropMissing(_sender);
+        if (dropped > 0)
+        {
+            Logger.Info(Logger.CoreComponent.Cluster, null,
+                        "{0} unconfirmed frames are not resent: an election or a closed session lost them", dropped);
+        }
+        return dropped;
     }
 
     /// <summary>Declined until the groups are resolved, since nothing may be published before (A-9).</summary>
@@ -308,6 +329,12 @@ internal sealed class Session : IDisposable
 
     /// <summary>Send nothing new while this holds: an older term's frames are still unseen or unresent.</summary>
     internal bool IsHolding => _pending.IsHolding;
+
+    /// <summary>Whether any frame this instance sent is not yet on its queue.</summary>
+    internal bool HasPending => _pending.Count > 0;
+
+    /// <summary>The cluster session the sender holds.</summary>
+    internal long ClusterSessionId => _sender.ClusterSessionId;
 
     internal bool IsCaughtUp => _receiver.IsCaughtUp;
 
@@ -455,6 +482,16 @@ internal sealed class Session : IDisposable
             return;
         }
         long nowMs = Clocks.MonotonicMs();
+        if (HasSession && _ingressLoss.IsLost(nowMs, _receiver.IsCaughtUp, _pending.Count, _pending.Settled,
+                                              _sender.ClusterSessionId))
+        {
+            // Replaced or fenced on the next cycle; either closes this session, whose SessionClosed settles the rest.
+            _sessionFault =
+                _pending.Count + " own frames stood still for >" + IngressLossTimeoutMs + "ms while the queue was live";
+            Logger.Error(Logger.CoreComponent.Cluster, Logger.CoreEventCode.ClusterSessionError, null,
+                         "closing cluster session {0}: {1}", _sender.ClusterSessionId, _sessionFault);
+            return;
+        }
         if (!_receiver.IsCaughtUp)
         {
             if (_recoveryStall.OnNotCaughtUp(nowMs, _receiver.LastClusterSeqNo))

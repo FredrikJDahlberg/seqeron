@@ -73,6 +73,8 @@ public class GatewayConnectionsTest
     {
         _lifecycle.OnGatewayActive(MyId);
         Assert.Equal(1, _lifecycle.Advance());
+        _lifecycle.OnGatewayStarted();
+        Assert.Equal(1, _lifecycle.Advance());
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using Adaptive.Agrona.Concurrent;
 using Org.Limitless.Seqeron.Protocol;
 using Org.Limitless.Seqeron.Replayer.Client;
 using Xunit;
+using Frame = Org.Limitless.Seqeron.Sbe.Frame;
 
 namespace Org.Limitless.Seqeron.Sequencer.Client;
 
@@ -405,6 +406,124 @@ public class PendingSendsTest
         Arrive(Own + 1, 3);
         Assert.Equal(0, _pending.Count);
         Assert.False(_pending.IsFaulted);
+    }
+
+    [Fact(DisplayName =
+              "settled moves with each frame seen and each one resent, and stands still while the oldest waits")]
+    public void SettledCountsFramesSeenAndResent()
+    {
+        var sender = new FakeSender(2);
+        Send(Own, 1, 1);
+        Send(Own, 1, 2);
+        Assert.Equal(0, _pending.Settled);
+        Arrive(Own, 1);
+        Assert.Equal(1, _pending.Settled);
+        Arrive(Sibling, 7);
+        Assert.Equal(1, _pending.Settled);
+        _pending.OnLeadershipChanged(2);
+        _pending.OnNewLeader(2);
+        Assert.Equal(1, _pending.ResendMissing(sender));
+        Assert.Equal(2, _pending.Settled);
+        Arrive(Own, 2);
+        Assert.Equal(3, _pending.Settled);
+    }
+
+    [Fact(DisplayName =
+              "an ApplicationStarted pending at a LeadershipChanged is dropped, and the frames behind it are resent")]
+    public void AnApplicationStartedIsDroppedAtALeadershipChange()
+    {
+        var sender = new FakeSender(2);
+        TrackApplicationStarted(Own, 1);
+        Send(Own, 1, 2);
+        _pending.OnLeadershipChanged(2);
+        Assert.Equal(1, _pending.Count);
+        _pending.OnNewLeader(2);
+        Assert.Equal(1, _pending.ResendMissing(sender));
+        Assert.Equal(1, _pending.Count);
+        Arrive(Own, 2);
+        Assert.Equal(0, _pending.Count);
+        Assert.False(_pending.IsFaulted);
+    }
+
+    [Fact(DisplayName = "an ApplicationStarted missing with its closed session is dropped, not resent")]
+    public void AnApplicationStartedMissingWithItsSessionIsDropped()
+    {
+        var sender = new FakeSender(1) { Session = Own + 1 };
+        TrackApplicationStarted(Own, 1);
+        SessionClosed(Own);
+        Assert.Equal(0, _pending.ResendMissing(sender));
+        Assert.Equal(0, _pending.Count);
+    }
+
+    [Fact(DisplayName =
+              "DropMissing forgets what a leader change lost, sends nothing, and keeps a frame of the new term")]
+    public void DroppedAtALeadershipChange()
+    {
+        var sender = new FakeSender(2);
+        Send(Own, 1, 1);
+        Send(Own, 1, 2);
+        Send(Own, 2, 3);
+        _pending.OnLeadershipChanged(2);
+        Assert.Equal(2, _pending.DropMissing(sender));
+        Assert.Empty(sender.Sent);
+        Assert.Equal(2, _pending.Settled);
+        Assert.Equal(1, _pending.Count); // the frame of the new term may still arrive
+        Assert.False(_pending.IsHolding);
+        Arrive(Own, 3);
+        Assert.Equal(0, _pending.Count);
+        Assert.False(_pending.IsFaulted);
+    }
+
+    [Fact(DisplayName =
+              "DropMissing leaves an unsettled frame pending: nothing is dropped before its boundary is on the queue")]
+    public void NotDroppedBeforeTheBoundary()
+    {
+        var sender = new FakeSender(2);
+        Send(Own, 1, 1);
+        _pending.OnNewLeader(2);
+        Assert.Equal(0, _pending.DropMissing(sender));
+        Assert.True(_pending.IsHolding);
+        Arrive(Own, 1);
+        Assert.Equal(0, _pending.Count);
+        Assert.False(_pending.IsFaulted);
+    }
+
+    [Fact(DisplayName = "DropMissing waits for the sender to have the new term, holding ingress until then")]
+    public void NotDroppedBeforeTheNewLeader()
+    {
+        var sender = new FakeSender(1);
+        Send(Own, 1, 1);
+        _pending.OnLeadershipChanged(2);
+        Assert.Equal(0, _pending.DropMissing(sender));
+        Assert.True(_pending.IsHolding);
+        sender.Term = 2;
+        Assert.Equal(1, _pending.DropMissing(sender));
+        Assert.False(_pending.IsHolding);
+    }
+
+    [Fact(DisplayName = "DropMissing forgets what a closed session lost once another replaces it, its "
+                        + "ApplicationStarted uncounted")]
+    public void DroppedWithAClosedSession()
+    {
+        var sender = new FakeSender(1);
+        TrackApplicationStarted(Own, 1);
+        Send(Own, 1, 1);
+        SessionClosed(Own);
+        Assert.Equal(0, _pending.DropMissing(sender)); // the sender still holds the closed session
+        Assert.Equal(2, _pending.Count);
+        sender.Session = Own + 1;
+        Assert.Equal(1, _pending.DropMissing(sender));
+        Assert.Equal(0, _pending.Count);
+        Assert.Empty(sender.Sent);
+    }
+
+    private void TrackApplicationStarted(long session, long term)
+    {
+        var started = new UnsafeBuffer(new byte[Frame.ApplicationStarted.BlockLength]);
+        _pending.Track(_frame,
+                       _envelope.Wrap(_frame, 1, 2, session, SystemFrame.ApplicationStarted, started,
+                                      Frame.ApplicationStarted.BlockLength),
+                       session, term);
     }
 
     // Tracks application frame n as placed on session, stamped term.
