@@ -8,7 +8,7 @@ the C#, and nothing from this repository's source. [`overview.md`](../architectu
 ## 1. Start a node
 
 ```bash
-V=0.19.0  # the latest release: https://github.com/FredrikJDahlberg/seqeron/releases
+V=0.20.0  # the latest release: https://github.com/FredrikJDahlberg/seqeron/releases
 curl -LO https://github.com/FredrikJDahlberg/seqeron/releases/download/v$V/seqeron-$V.zip
 unzip seqeron-$V.zip && cd seqeron-$V
 cat > hello.xml <<'EOF'
@@ -58,7 +58,7 @@ repositories {
 }
 
 dependencies {
-    implementation enforcedPlatform('com.github.FredrikJDahlberg.seqeron:seqeron-bom:v0.19.0')
+    implementation enforcedPlatform('com.github.FredrikJDahlberg.seqeron:seqeron-bom:v0.20.0')
     implementation 'com.github.FredrikJDahlberg.seqeron:seqeron'
 }
 
@@ -168,7 +168,7 @@ public final class Hello implements Application.Listener {
             while (listener.fence == null) {
                 final int work = app.doWork();
                 if (app.canPublish() && System.nanoTime() >= nextNs) {
-                    app.publish(PAYLOAD_ID, hello, hello.capacity()); // Declined: the next tick retries
+                    app.publish(PAYLOAD_ID, hello, 0, hello.capacity()); // Declined: the next tick retries
                     nextNs = System.nanoTime() + 1_000_000_000L;
                 }
                 idle.idle(work);
@@ -245,8 +245,8 @@ dotnet add package Org.Limitless.Seqeron --version $V
 ```
 
 Take the package from the member's release too; it is on nuget.org. It names its Aeron.NET and SBE
-runtime versions exactly. Aeron.NET is one release behind Aeron, the one exception to running the same
-Aeron everywhere, which [spec **V-1**](../architecture/seqeron-protocol-spec.md) records.
+runtime versions exactly. Aeron.NET trails Aeron, the one exception to running the same Aeron everywhere,
+which [spec **V-1**](../architecture/seqeron-protocol-spec.md) records.
 `Program.cs`:
 
 ```csharp
@@ -348,7 +348,7 @@ Java programs' 23 and 24, so both languages' counters are told apart on one memb
   include(FetchContent)
   FetchContent_Declare(seqeron
       GIT_REPOSITORY https://github.com/FredrikJDahlberg/seqeron.git
-      GIT_TAG        v0.19.0)
+      GIT_TAG        v0.20.0)
   FetchContent_MakeAvailable(seqeron)
   target_link_libraries(my_app PRIVATE seqeron::seqeron_core)
   ```
