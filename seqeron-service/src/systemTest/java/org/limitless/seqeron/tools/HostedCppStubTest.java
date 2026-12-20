@@ -40,6 +40,7 @@ class HostedCppStubTest {
     private static final int TIMEOUT_SECS = 60;
     private static final Pattern PLACED = Pattern.compile("placed (\\d+)");
     private static final Pattern PEAK_QUEUED = Pattern.compile("peakQueued (\\d+)");
+    private static final Pattern SEQUENCED = Pattern.compile("state: (\\d+) marker");
     private static final Pattern OWN = Pattern.compile("own (\\d+)");
     private static final Pattern PUBLISHED = Pattern.compile("published (\\d+)");
     private static final Pattern EPOCH_DROPS = Pattern.compile("epochDrops (\\d+)");
@@ -547,7 +548,8 @@ class HostedCppStubTest {
      * that derives its publishes from state has by then published them from that replica. The stub floods on the leader,
      * with a direct replica on each other member. The leader is paused until deposed, so the host drops what it had
      * queued; a direct replica binds the application and leads. Leadership then returns to the stub's member, and the
-     * stub publishes the rest. A slow machine may elect again meanwhile, and what the host loses to that is counted.
+     * stub publishes the rest. A slow machine may elect again meanwhile: what the host loses to that is counted, and
+     * leadership is returned to the stub's member again.
      */
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
@@ -571,7 +573,9 @@ class HostedCppStubTest {
         } while (cluster.awaitLeader() == hostMember && ++pauses < MAX_ELECTIONS);
         check("another member leads", cluster.awaitLeader() != hostMember);
         check("the stub's gate closed", poll(() -> client.lastLine("leading -").contains("not leading")));
-        check("another replica took the application", poll(() -> host.lastLine(" took application ") != null));
+        // Only the replica that took the application has markers sequenced, and until then every marker is the stub's.
+        check("another replica took the application",
+              poll(() -> number(client, "state: ", SEQUENCED) > number(client, "state: ", OWN)));
         sleep(STATE_SETTLE_MS);
         final long publishedBefore = number(client, "state: ", PUBLISHED);
         final long ownBefore = number(client, "state: ", OWN);
@@ -581,13 +585,20 @@ class HostedCppStubTest {
         check("the host dropped commands at the edge", dropsBefore > 0);
         System.out.println("deposed: " + client.lastLine("state: "));
 
-        // 2. The stub's member leads again, and the stub publishes the rest.
+        // 2. The stub's member leads again, and the stub publishes the rest. A further election may depose the member
+        // first, which closes the stub's gate until the member leads once more.
         pauses = 0;
-        while (cluster.awaitLeader() != hostMember && pauses++ < MAX_ELECTIONS) {
-            pauseLeaderUntilDeposed();
+        while (number(client, "state: ", PUBLISHED) < MARKERS && pauses < MAX_ELECTIONS) {
+            if (cluster.awaitLeader() != hostMember) {
+                pauses++;
+                pauseLeaderUntilDeposed();
+            } else if (!poll(() -> number(client, "state: ", PUBLISHED) == MARKERS
+                                   || cluster.awaitLeader() != hostMember)) {
+                break;
+            }
         }
-        check("the stub's member leads again", cluster.awaitLeader() == hostMember);
-        check("every marker was offered", poll(() -> number(client, "state: ", PUBLISHED) == MARKERS));
+        check("the stub's member led again", host.lines("now leading").size() > 1);
+        check("every marker was offered", number(client, "state: ", PUBLISHED) == MARKERS);
         final long published = MARKERS - publishedBefore;
         check("every new one was sequenced, or lost to a further election",
               poll(() -> number(client, "state: ", OWN) - ownBefore + number(host, "queue:", EPOCH_DROPS) - dropsBefore
