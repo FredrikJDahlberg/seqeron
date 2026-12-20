@@ -447,9 +447,24 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
         if (stalled) {
             closeApp("CLIENT_STALLED: events stream back-pressured for " + BACK_PRESSURE_NS / 1_000_000 + "ms");
         } else if (clientLiveness.stale(now)) {
-            closeApp("CLIENT_LOST: heartbeat counter silent for " + clientLiveness.silentMs(now) + "ms");
+            clientGone("heartbeat counter silent for " + clientLiveness.silentMs(now) + "ms");
         } else if (commandsSeen && commands != null && !commands.isConnected()) {
-            closeApp("CLIENT_LOST: command stream gone");
+            clientGone("command stream gone");
+        }
+    }
+
+    /**
+     * H-9: a client that detached and exited is gone too, and its {@code Detach} may still wait on stream 301, so what
+     * is there is read before the client is taken for lost. A poll that only passes a term's padding returns 0, so the
+     * stream is read out only when two polls in a row do.
+     */
+    private void clientGone(final String reason) {
+        int emptyPolls = 0;
+        while (emptyPolls < 2) {
+            emptyPolls = attachRequests.poll(onAttachRequest, 16) == 0 ? emptyPolls + 1 : 0;
+        }
+        if (facade()) {
+            closeApp("CLIENT_LOST: " + reason);
         }
     }
 
