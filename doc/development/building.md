@@ -181,8 +181,9 @@ The hosted façade tests run a `ClientProxy` host beside a member and a client a
 (spec §17). Three use the Java test client, `HostedTestApplicationClient`, and run everywhere `systemTest` runs; CI
 runs `HostedSnapshotTest` as a shard of its own, since it is nearly half the suite. The others drive the C++ stubs,
 the probes the C++ build produces (`hosted_probe`, with `hosted_gateway_probe` and `hosted_consumer_probe` beside
-it), and are skipped unless `HOSTED_PROBE` names `hosted_probe`; CI does not set it. `ReplayScanCppTest` drives
-`replay_scan_probe` the same way and is skipped unless `REPLAY_SCAN_PROBE` names it. `HOSTED_CLIENT=cpp` runs
+it), and are skipped unless `HOSTED_PROBE` names `hosted_probe`. `ReplayScanCppTest` drives `replay_scan_probe` the
+same way and is skipped unless `REPLAY_SCAN_PROBE` names it. CI builds the probes and runs both kinds in a shard of
+their own (`cpp`), whose list a new test of either kind must join. `HOSTED_CLIENT=cpp`, which CI does not set, runs
 `HostedSnapshotTest`'s clients as that probe instead of the Java client.
 
 | test | client | what it asserts |

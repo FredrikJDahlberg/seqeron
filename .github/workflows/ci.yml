@@ -205,22 +205,48 @@ jobs:
             seqeron-service/build/test-output/
 
   # Members, probes and clusterctl as child JVMs off the uber jar: the harnesses, ported to JUnit.
-  # HostedSnapshotTest is nearly half the suite, so it runs as a shard of its own beside the rest.
+  # HostedSnapshotTest is nearly half the suite, so it runs as a shard of its own beside the rest. The tests that drive
+  # the C++ stubs and ReplayScan need the probes CMake builds and skip themselves without them, so `rest` skips them
+  # and `cpp` builds the probes and runs them: a new test of that kind goes in its list.
   system:
     name: java system (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [hosted-snapshot, rest]
+        shard: [hosted-snapshot, rest, cpp]
         include:
           - shard: hosted-snapshot
+            timeout: 30
             tests: "--tests '*HostedSnapshotTest'"
           - shard: rest
+            timeout: 30
             tests: "-PexcludeTests='*HostedSnapshotTest'"
+          - shard: cpp
+            timeout: 60
+            tests: >-
+              --tests '*HostedCppStubTest' --tests '*HostedGatewayStubTest' --tests '*HostedGatewayFailoverTest'
+              --tests '*HostedConsumerStubTest' --tests '*HostedTwoHostsTest' --tests '*ReplayScanCppTest'
     steps:
       - uses: actions/checkout@v7
+
+      # Same two prerequisites as the build job: Aeron 1.53.2 needs CMake >= 3.30 (noble ships
+      # 3.28.3) and warns its way past a missing libuuid.
+      - name: Add Kitware's CMake repository
+        if: matrix.shard == 'cpp'
+        run: |
+          wget -qO - https://apt.kitware.com/keys/kitware-archive-latest.asc \
+            | gpg --dearmor - | sudo tee /usr/share/keyrings/kitware-archive-keyring.gpg > /dev/null
+          echo 'deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ noble main' \
+            | sudo tee /etc/apt/sources.list.d/kitware.list > /dev/null
+
+      - name: Install dependencies
+        if: matrix.shard == 'cpp'
+        run: |
+          grep -rl 'dl\.google\.com' /etc/apt/sources.list.d/ | sudo xargs -r rm -f || true
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y cmake clang uuid-dev
 
       - uses: actions/setup-java@v6
         with:
@@ -235,6 +261,16 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-system-${{ hashFiles('**/*.gradle', 'versions.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-system-
+
+      # The two variables tell build.gradle where the probes are; without them the tests skip instead of failing.
+      - name: Build the C++ probes
+        if: matrix.shard == 'cpp'
+        run: |
+          cmake -B cmake-build-probes -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build cmake-build-probes -j "$(nproc)" \
+            --target hosted_probe hosted_gateway_probe hosted_consumer_probe replay_scan_probe
+          echo "HOSTED_PROBE=${GITHUB_WORKSPACE}/cmake-build-probes/hosted_probe" >> "$GITHUB_ENV"
+          echo "REPLAY_SCAN_PROBE=${GITHUB_WORKSPACE}/cmake-build-probes/replay_scan_probe" >> "$GITHUB_ENV"
 
       - name: System tests
         run: ./gradlew :seqeron-service:systemTest ${{ matrix.tests }}
