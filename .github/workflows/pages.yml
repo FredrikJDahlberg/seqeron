@@ -39,7 +39,7 @@ jobs:
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag) || github.ref }}
 
-      # Aeron 1.53.2's own CMakeLists requires CMake >= 3.30; noble ships 3.28.3.
+      # Aeron 1.54.4's own CMakeLists requires CMake >= 3.30; noble ships 3.28.3.
       - name: Add Kitware's CMake repository
         run: |
           wget -qO - https://apt.kitware.com/keys/kitware-archive-latest.asc \

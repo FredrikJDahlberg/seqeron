@@ -43,6 +43,7 @@ class HostedCppStubTest {
     private static final Pattern OWN = Pattern.compile("own (\\d+)");
     private static final Pattern PUBLISHED = Pattern.compile("published (\\d+)");
     private static final Pattern EPOCH_DROPS = Pattern.compile("epochDrops (\\d+)");
+    private static final Pattern NOT_RESENT = Pattern.compile("(\\d+) unconfirmed frames are not resent");
     private static final Pattern REPLIED = Pattern.compile("replied (\\d+)");
     private static final Pattern REPLIES = Pattern.compile("replies (\\d+)");
     private static final Pattern BAD = Pattern.compile("bad (\\d+)");
@@ -295,6 +296,39 @@ class HostedCppStubTest {
     }
 
     /**
+     * A stub that detached and exited before the host read its Detach is not taken for lost (H-9). The host, paused,
+     * finds more on stream 301 ahead of the Detach than one of its polls reads, and the stub's counter freed.
+     */
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    void aCppStubThatDetachedAndExitedIsNotTakenForLost() {
+        startHost("proxy.spin=true");
+        startClient("--interval-ms", "10");
+        check("the gate opened", poll(() -> client.lastLine("now leading") != null));
+        try (Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(cluster.aeronDir(hostMember)));
+             Publication requests = aeron.addPublication(ProxyProtocol.ATTACH_REQUEST_CHANNEL,
+                                                         ProxyProtocol.ATTACH_REQUEST_STREAM)) {
+            check("the requests reach the host", poll(requests::isConnected));
+            final UnsafeBuffer junk = new UnsafeBuffer(new byte[64]);
+            host.pause();
+            try {
+                int offered = 0;
+                while (offered < 100 && requests.offer(junk) > 0) {
+                    offered++;
+                }
+                check("requests wait ahead of the Detach (" + offered + ")", offered == 100);
+                client.signal("USR1");
+                check("the stub exited 0", client.awaitDead(Duration.ofSeconds(4)) && client.exitValue() == 0);
+            } finally {
+                host.resume();
+            }
+        }
+        check("the host closed the attachment as detached", poll(() -> host.lastLine("DETACHED") != null));
+        check("the host did not take it for lost", host.lines("CLIENT_LOST").isEmpty());
+        assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    /**
      * The host drops the stub before its events subscription connected: the host, paused, holds the stub's Attach;
      * the stub, paused before it reads the Attached, misses the host's 2 s connect deadline ({@code CLIENT_LOST}) and,
      * resumed, finds no events image within its host timeout and exits {@code HOST_LOST}.
@@ -513,7 +547,7 @@ class HostedCppStubTest {
      * that derives its publishes from state has by then published them from that replica. The stub floods on the leader,
      * with a direct replica on each other member. The leader is paused until deposed, so the host drops what it had
      * queued; a direct replica binds the application and leads. Leadership then returns to the stub's member, and the
-     * stub publishes the rest.
+     * stub publishes the rest. A slow machine may elect again meanwhile, and what the host loses to that is counted.
      */
     @Test
     @Timeout(value = 400, unit = TimeUnit.SECONDS)
@@ -542,7 +576,9 @@ class HostedCppStubTest {
         final long publishedBefore = number(client, "state: ", PUBLISHED);
         final long ownBefore = number(client, "state: ", OWN);
         check("markers are left to publish (" + publishedBefore + ")", publishedBefore < MARKERS);
-        check("the host dropped commands at the edge", number(host, "queue:", EPOCH_DROPS) > 0);
+        final long dropsBefore = number(host, "queue:", EPOCH_DROPS);
+        final long notResentBefore = notResent();
+        check("the host dropped commands at the edge", dropsBefore > 0);
         System.out.println("deposed: " + client.lastLine("state: "));
 
         // 2. The stub's member leads again, and the stub publishes the rest.
@@ -552,14 +588,28 @@ class HostedCppStubTest {
         }
         check("the stub's member leads again", cluster.awaitLeader() == hostMember);
         check("every marker was offered", poll(() -> number(client, "state: ", PUBLISHED) == MARKERS));
-        check("every new one was sequenced",
-              poll(() -> number(client, "state: ", OWN) >= ownBefore + MARKERS - publishedBefore));
+        final long published = MARKERS - publishedBefore;
+        check("every new one was sequenced, or lost to a further election",
+              poll(() -> number(client, "state: ", OWN) - ownBefore + number(host, "queue:", EPOCH_DROPS) - dropsBefore
+                         + notResent() - notResentBefore >= published));
         sleep(STATE_SETTLE_MS);
         System.out.println("at the end: " + client.lastLine("state: "));
-        final long stale = number(client, "state: ", OWN) - ownBefore - (MARKERS - publishedBefore);
-        check("no marker published before the takeover was sequenced after it: " + stale, stale == 0);
+        final long drops = number(host, "queue:", EPOCH_DROPS) - dropsBefore;
+        final long sequenced = number(client, "state: ", OWN) - ownBefore;
+        check("no marker published before the takeover was sequenced after it (published " + published + ", dropped "
+              + drops + ", sequenced " + sequenced + ")", sequenced <= published - drops);
         check("the host did not fence", host.lines("FENCED").isEmpty());
         assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    /** The host's frames on their way to the cluster when another replica took the application. */
+    private long notResent() {
+        long frames = 0;
+        for (final String line : host.lines("are not resent")) {
+            final Matcher matcher = NOT_RESENT.matcher(line);
+            frames += matcher.find() ? Long.parseLong(matcher.group(1)) : 0;
+        }
+        return frames;
     }
 
     /** Longer than two of the probe's state lines are apart. */

@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -357,6 +358,16 @@ public:
     {
         m_header.wrap(m_buffer, m_offset + 0, m_actingVersion, m_bufferLength);
         return m_header;
+    }
+
+public:
+    template <typename HeaderHandler>
+    ClusterHeartbeat &sbeSetAllFields(
+        HeaderHandler && header
+    )
+    {
+        std::forward<HeaderHandler>(header)(this->header());
+        return *this;
     }
 
 template<typename CharT, typename Traits>

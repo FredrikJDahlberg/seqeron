@@ -25,7 +25,7 @@ import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.protocol.SequencedFrameDecoder;
 
 /**
- * A fault sequence under which Aeron Cluster 1.53.2 loses a committed entry, scripted step by step: each step waits on
+ * A fault sequence under which Aeron Cluster 1.54.4 loses a committed entry, scripted step by step: each step waits on
  * the members' consensus-module counters rather than on time.
  * <ol>
  * <li>The leader is cut; the other two elect one of themselves, which commits its term's first entries with the
@@ -39,7 +39,7 @@ import org.limitless.seqeron.protocol.SequencedFrameDecoder;
  * two elect without them, and the leader, rejoining, truncates what it committed.</li>
  * </ol>
  * Every member's queue recording must still be one log. The stuck run behind it took a follower restart and a leader
- * cut a round apart, its log replication timing out in place of the stream cut here. Fails on 1.53.2, so it runs only
+ * cut a round apart, its log replication timing out in place of the stream cut here. Fails on 1.54.4, so it runs only
  * under {@code -PknownAeronFaults}, against an Aeron upgrade.
  *
  * <p>The second test checks that the leader takes itself down as it truncates entries it applied, and that, restarted,

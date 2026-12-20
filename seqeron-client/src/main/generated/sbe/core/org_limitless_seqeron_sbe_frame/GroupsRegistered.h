@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -497,7 +498,7 @@ public:
                 case '\t': oss << "\\t"; break;
 
                 default:
-                    if ('\x00' <= c && c <= '\x1f')
+                    if (static_cast<unsigned char>(c) <= 0x1f)
                     {
                         oss << "\\u" << std::hex << std::setw(4)
                             << std::setfill('0') << (int)(c);
@@ -564,6 +565,15 @@ public:
         return *this;
     }
     #endif
+
+public:
+    GroupsRegistered &sbeSetAllFields(
+        const char * groupNames
+    )
+    {
+        this->putGroupNames(groupNames);
+        return *this;
+    }
 
 template<typename CharT, typename Traits>
 friend std::basic_ostream<CharT, Traits> & operator << (

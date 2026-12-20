@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -938,6 +939,33 @@ public:
     {
         std::int32_t val = SBE_LITTLE_ENDIAN_ENCODE_32(value);
         std::memcpy(m_buffer + m_offset + 53, &val, sizeof(std::int32_t));
+        return *this;
+    }
+
+public:
+    Attached &sbeSetAllFields(
+        const std::int64_t clientId,
+        const std::int64_t requestId,
+        const std::int32_t eventSessionId,
+        const Refusal::Value refusal,
+        const std::int32_t heartbeatCounterId,
+        const std::int64_t heartbeatRegistrationId,
+        const std::int32_t retiredCounterId,
+        const std::int64_t retiredRegistrationId,
+        const std::int64_t commandWindow,
+        const std::int32_t sourceId
+    )
+    {
+        this->clientId(clientId);
+        this->requestId(requestId);
+        this->eventSessionId(eventSessionId);
+        this->refusal(refusal);
+        this->heartbeatCounterId(heartbeatCounterId);
+        this->heartbeatRegistrationId(heartbeatRegistrationId);
+        this->retiredCounterId(retiredCounterId);
+        this->retiredRegistrationId(retiredRegistrationId);
+        this->commandWindow(commandWindow);
+        this->sourceId(sourceId);
         return *this;
     }
 

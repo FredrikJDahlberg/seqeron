@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -568,6 +569,21 @@ public:
     {
         std::uint8_t val = (value);
         std::memcpy(m_buffer + m_offset + 10, &val, sizeof(std::uint8_t));
+        return *this;
+    }
+
+public:
+    Gate &sbeSetAllFields(
+        const std::int64_t epoch,
+        const std::uint8_t leading,
+        const std::uint8_t canPublish,
+        const std::uint8_t caughtUp
+    )
+    {
+        this->epoch(epoch);
+        this->leading(leading);
+        this->canPublish(canPublish);
+        this->caughtUp(caughtUp);
         return *this;
     }
 

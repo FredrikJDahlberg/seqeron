@@ -252,7 +252,7 @@ every `sequencer.leaderHeartbeatIntervalMs` (200 ms). These are Aeron's ratios, 
 Set them alike on every member.
 
 The heartbeat timeout is also how long a member copying the log from the leader waits on progress before it gives up,
-and a copy that keeps giving up is part of how Aeron Cluster 1.53.2 loses a committed entry
+and a copy that keeps giving up is part of how Aeron Cluster 1.54.4 loses a committed entry
 ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §1.4). Lowering it buys a faster failover with more elections that only a
 GC pause or a starved thread started, and more abandoned copies. Raising it is bounded by the clients: the new-leader
 wait (5 s), a send's spin through an election (10 s) and the queue-stall fence (20 s) must each outlast a failover,
@@ -520,6 +520,10 @@ It exits 70 when a cluster snapshot failed before its service applied the round 
 `[SequencerService/N] FATAL: a cluster snapshot failed outside this node's service …`, behind the archive error
 that failed it. Restart it as above; if it exits 70 again at the same snapshot, its archive is the fault.
 
+It exits 70 when its clock stepped back more than 10 s ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §1.7):
+`[SequencerServer/N] FATAL: this node's clock stepped back N ms …`. Find what stepped the clock and stop it, then
+restart the member.
+
 It exits 70 when a service callback threw ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §1.6):
 `[SequencerService/N] FATAL: <callback> threw at log position P …`, with the stack. A member that exits alone had a
 fault of its own; restart it as above. **Every member exiting at the same log position** means the log holds an entry
@@ -575,10 +579,10 @@ discipline them.
   to the application that saw the event, taken at its own edge and carried in its payload.
 - **Slew the clock, never step it after boot** (chrony: `makestep` at startup only). Consensus time is the leader's
   clock read on every call, so a backward step of N holds the next `ClusterHeartbeat` back N, and every frame's
-  `timestamp` goes back N with it. On Aeron 1.53.2 a backward step past the driver timeout, 10 s, on any member
-  terminates that member: its consensus module services its Aeron client only on a tick paced by that clock. The
-  rest of the cluster elects and loses no frame, so no instance fences at the default queue-stall timeout
-  (`ClusterClockStepTest`).
+  `timestamp` goes back N with it. A backward step of more than 10 s on any member terminates that member
+  ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §1.7). The rest of the cluster elects and loses no frame, so no instance
+  fences at the default queue-stall timeout (`ClusterClockStepTest`). Stepping every member's clock at once takes the
+  whole cluster down.
 - **Clock skew is the time daemon's to report.** Node apply lag reads the leader's clock against
   Prometheus's, so a gross offset shows there as a lag that is implausibly large or negative; anything
   finer comes from the host's own clock monitoring.

@@ -1,7 +1,7 @@
 # seqeron's C++ half — the hosted client stubs, the types they share with
 # the Java client tier, and the codecs for the schemas they speak. It generates no application codecs. The direct
 # C++ client is retired; the cpp-direct-client branch keeps it.
-# 3.30: Aeron 1.53.2's own CMakeLists requires it, so an older CMake should stop here, not inside Aeron.
+# 3.30: Aeron 1.54.4's own CMakeLists requires it, so an older CMake should stop here, not inside Aeron.
 cmake_minimum_required(VERSION 3.30)
 # VERSION is the one place the number is written; build.gradle reads the same file.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SEQERON_VERSION LIMIT_COUNT 1)

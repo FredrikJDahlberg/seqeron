@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <tuple>
+#include <utility>
 
 #if defined(WIN32) || defined(_WIN32)
 #  define SBE_BIG_ENDIAN_ENCODE_16(v) _byteswap_ushort(v)
@@ -686,7 +687,7 @@ public:
                 case '\t': oss << "\\t"; break;
 
                 default:
-                    if ('\x00' <= c && c <= '\x1f')
+                    if (static_cast<unsigned char>(c) <= 0x1f)
                     {
                         oss << "\\u" << std::hex << std::setw(4)
                             << std::setfill('0') << (int)(c);
@@ -940,6 +941,27 @@ public:
     {
         std::uint8_t val = (value);
         std::memcpy(m_buffer + m_offset + 44, &val, sizeof(std::uint8_t));
+        return *this;
+    }
+
+public:
+    GatewayRegistered &sbeSetAllFields(
+        const std::uint16_t remaining,
+        const std::int32_t gatewayId,
+        const std::int32_t gatewaySourceId,
+        const char * gatewayName,
+        const std::uint8_t preferenceRank,
+        const std::uint8_t snapshot,
+        const std::uint8_t groupId
+    )
+    {
+        this->remaining(remaining);
+        this->gatewayId(gatewayId);
+        this->gatewaySourceId(gatewaySourceId);
+        this->putGatewayName(gatewayName);
+        this->preferenceRank(preferenceRank);
+        this->snapshot(snapshot);
+        this->groupId(groupId);
         return *this;
     }
 
