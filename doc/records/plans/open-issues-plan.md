@@ -1,7 +1,7 @@
 # Open issues and proposed solutions
 
 Written 2026-11-25, at `5ae0f9f4` (after v0.19.0); 2.2 and 2.3 revised 2026-11-28. It collects what the reviews and plans in `doc/records/` leave
-open. 2.1, 2.2, steps 1 to 5 and 7 of 2.3 and the first row of 2.4 are implemented; every other solution here is proposed. Items marked *(not rechecked)* are taken from their source
+open. 2.1, 2.2, steps 1 to 7 of 2.3 and the first row of 2.4 are implemented; every other solution here is proposed. Items marked *(not rechecked)* are taken from their source
 without a second look at the code. No test was run.
 
 ## 1. Summary
@@ -136,7 +136,7 @@ Order of work:
 4. `ApplicationStarted`: spec rule, sequencer, its snapshot format, the three `systemEventType` tables, the façades, a
    `LOG_VERSION` raise. Remove the drain.
 5. The gateway gate.
-6. Check the hosted resend rule (H-17) across a host restart; not traced.
+6. Check the hosted resend rule (H-17) across a host restart. Traced: a restarted host binds a new session (A-10, A-11), so replies are neither lost nor duplicated; an unsolicited `Publish` undecided at the host's death is lost, as for a producer that dies. Stated in spec §17.6.
 7. Spec §16, `fault-tolerance.md` §7, `client-api.md`.
 8. **Report discarded frames.** A replica that another session's `ApplicationStarted` deposes drops its unconfirmed
    frames (A-10) and says only how many, in the log, so an application cannot tell which unsolicited `Publish` was
