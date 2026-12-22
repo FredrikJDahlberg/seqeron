@@ -173,7 +173,8 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
   they are taken, the leader's member stopped (`node.sh pause`) for `HOP_EDGE_PAUSE_S`, and a line per run with a verdict.
   Hosted passes with nothing duplicated or out of order, an edge seen, at least one command dropped by the host (else the
   edge proved nothing) and at least as many lost, since nothing is resent (spec A-10); direct with nothing duplicated or out of order and an edge seen;
-  both with `hop-order-check.py`'s comparison of the members. It exits 1 if any run fails. The flood ends at `HOP_EDGE_FLOOD_MS`;
+  both with `hop-order-check.py`'s comparison of the members. The hosted line's `outage_ms` is the longest time between two sequenced
+  markers: the interruption the client sees from the leader's stop to the next message. It exits 1 if any run fails. The flood ends at `HOP_EDGE_FLOOD_MS`;
   a run that offers `HOP_EDGE_COUNT` markers (default 60 million) fails, since the pause may then come after the last one. A marker's
   index is 28 bits in both benches, so a run holds 268 million, and a larger `--count` is refused.
   On c6in.8xlarge members, five runs of each arm, twice (two launches), while the stub still resent (before
@@ -188,7 +189,7 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
 - `hop-analyze.py <results>…` applies the rule's latency part: per rate and hosted mode, the hosted median of each percentile
   must lie within the direct runs' range plus the margin (`--margins`, `--min-runs`), and no run may fail or lose a marker. A run with p99.9
   at or above `--stall-us` (5 ms) is a stall: it is listed and left out of the comparison and of `--min-runs`, and each arm's worst
-  p99.9 is printed.
+  p99.9 is printed. `--summary` prints each cell's figures without a `direct` arm or a comparison, stalled runs included.
 
 The rate sweep, the idle-strategy set, the payload sweep and the knee of Test 1b run with these settings; the 1 KiB run at 100k msg/s is a
 second invocation with `HOP_PAYLOADS=1024 HOP_RATES=100000`. Not built yet:
