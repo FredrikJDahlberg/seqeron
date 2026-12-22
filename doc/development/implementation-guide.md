@@ -413,6 +413,7 @@ restarted.
 | `INGRESS_CONFIRM_FAULTED` | the Sequencer rejected an own message, so the next one did not match. Look for the rejection in the member's log |
 | `QUEUE_STALLED` | no heartbeat on the queue for 20 s |
 | `RECOVERY_STALLED` | replay made no progress for 60 s |
+| `HISTORY_MISSING` | the node's history does not hold what the instance needs |
 | `SNAPSHOT_DIVERGED` | this replica's state differs from the publisher's: application code is not deterministic |
 | `SNAPSHOT_UNRESTORABLE` | the snapshot's format version is not one this build reads |
 | `SNAPSHOTTED_QUEUE` | a `Consumer` reads a queue under a `<snapshots>` policy; use an `Application` |

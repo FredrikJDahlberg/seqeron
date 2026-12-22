@@ -41,11 +41,10 @@ none. Its one read of history of its own is [`ReplayScan`](#replayscan). The dir
 A **fence** is `onFenced(ClusterError, detail)`, raised once, after which the instance takes no further
 action; the façade releases its cluster session before raising it, and its queue and replay subscriptions at the
 end of that `doWork()`, so a fenced instance holds no Replayer slot. Causes: cluster session lost (on a `Gateway` instance that announced its activation on it, or not replaced within 20 s),
-ingress confirmation fault, recovery stall, queue stall, snapshot divergence, unrestorable snapshot, an addressed group the
-log lacks, a hosted client's protocol breach ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §2.1). Loss of the media driver
-is not a fence; it raises from `doWork()`. Nor, on a `Gateway` or `Application`, is a node's queue that starts at a cut
-no snapshot file reaches (`FirstFrameNotOne`, [`ops.md`](../operations/ops.md#an-instance-whose-history-is-gone));
-a `Consumer` fences on it with `SNAPSHOTTED_QUEUE`.
+ingress confirmation fault, recovery stall, queue stall, snapshot divergence, unrestorable snapshot, history the
+node does not hold ([`ops.md`](../operations/ops.md#an-instance-whose-history-is-gone)), an addressed group the log
+lacks, a hosted client's protocol breach ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §2.1). Loss of
+the media driver is not a fence; it raises from `doWork()`.
 
 ## Execution model
 
@@ -197,7 +196,7 @@ top-level rather than nested, per .NET design guidelines.
 |---|---|---|
 | `pendingCapacity` | 1,024 | messages tracked by confirmed ingress; beyond it `publish` returns `Declined`. A `Consumer` sends nothing and ignores it |
 | `queueStallTimeoutMs` | 20,000 | no `ClusterHeartbeat` for this long fences with `QUEUE_STALLED` a designated instance, the leader's replica or a `Consumer`; any other logs it |
-| `recoveryStallTimeoutMs` | 60,000 | recovery dispatching nothing for this long fences with `RECOVERY_STALLED`, as above |
+| `recoveryStallTimeoutMs` | 60,000 | recovery dispatching nothing for this long fences with `RECOVERY_STALLED`, as above, or any instance with `HISTORY_MISSING` if the replayed history has a hole |
 
 `Tuning.DEFAULT`'s stall timeouts are 20 heartbeat intervals and 3× that.
 
@@ -432,7 +431,7 @@ as `proxy.consumerGroup`.
 | `isCaughtUp()`, `lastClusterSeqNo()` | consumer state |
 
 System messages never reach `onSequenced`; `ClusterHeartbeat` is `onClusterHeartbeat`. It fences with
-`RECOVERY_STALLED` and `QUEUE_STALLED`, releasing its subscriptions before `onFenced`. It takes no snapshots, so it
+`RECOVERY_STALLED`, `QUEUE_STALLED` and `HISTORY_MISSING`, releasing its subscriptions before `onFenced`. It takes no snapshots, so it
 fences with `SNAPSHOTTED_QUEUE` at the first sign of a `<snapshots>` policy: the policy's row, a round's
 `SnapshotStarted`, or a queue that starts at a cut (see below). Such a queue is an `Application`'s to follow. `FollowStream` in `seqeron-examples` uses the receiver directly.
 

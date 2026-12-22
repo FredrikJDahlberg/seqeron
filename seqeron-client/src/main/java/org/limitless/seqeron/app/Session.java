@@ -427,6 +427,10 @@ final class Session implements AutoCloseable {
             fence(ClusterError.SNAPSHOT_UNRESTORABLE, receiver.restoreFailure());
             return;
         }
+        if (receiver.fault() != null) {
+            fence(ClusterError.HISTORY_MISSING, receiver.fault());
+            return;
+        }
         final long nowMs = Clocks.monotonicMs();
         if (hasSession() &&
             ingressLoss.isLost(nowMs, receiver.isCaughtUp(), pending.size(), pending.settled(),
@@ -439,7 +443,14 @@ final class Session implements AutoCloseable {
             return;
         }
         if (!receiver.isCaughtUp()) {
-            if (recoveryStall.onNotCaughtUp(nowMs, receiver.lastClusterSeqNo())) {
+            final boolean historyHole = receiver.hasHistoryHole();
+            if (recoveryStall.onNotCaughtUp(nowMs, receiver.lastClusterSeqNo(), historyHole)) {
+                if (historyHole) {
+                    // Acting or not: unlike a stall this does not clear by itself, and the instance cannot get past it.
+                    fence(ClusterError.HISTORY_MISSING, RecoveryStallFence.holeDetail(receiver.lastClusterSeqNo(),
+                                                                                       recoveryStallTimeoutMs));
+                    return;
+                }
                 stalled(ClusterError.RECOVERY_STALLED, Logger.CoreEventCode.RecoveryStalled,
                         "recovery has dispatched nothing for >" + recoveryStallTimeoutMs +
                             "ms (clusterSeqNo stuck at " + receiver.lastClusterSeqNo() + ")");

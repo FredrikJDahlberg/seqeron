@@ -481,6 +481,11 @@ internal sealed class Session : IDisposable
             Fence(ClusterError.SnapshotUnrestorable, _receiver.RestoreFailure);
             return;
         }
+        if (_receiver.Fault != null)
+        {
+            Fence(ClusterError.HistoryMissing, _receiver.Fault);
+            return;
+        }
         long nowMs = Clocks.MonotonicMs();
         if (HasSession && _ingressLoss.IsLost(nowMs, _receiver.IsCaughtUp, _pending.Count, _pending.Settled,
                                               _sender.ClusterSessionId))
@@ -494,8 +499,16 @@ internal sealed class Session : IDisposable
         }
         if (!_receiver.IsCaughtUp)
         {
-            if (_recoveryStall.OnNotCaughtUp(nowMs, _receiver.LastClusterSeqNo))
+            bool historyHole = _receiver.HasHistoryHole;
+            if (_recoveryStall.OnNotCaughtUp(nowMs, _receiver.LastClusterSeqNo, historyHole))
             {
+                if (historyHole)
+                {
+                    // Acting or not: unlike a stall this does not clear by itself, and the instance cannot get past it.
+                    Fence(ClusterError.HistoryMissing,
+                          RecoveryStallFence.HoleDetail(_receiver.LastClusterSeqNo, _recoveryStallTimeoutMs));
+                    return;
+                }
                 Stalled(ClusterError.RecoveryStalled, Logger.CoreEventCode.RecoveryStalled,
                         "recovery has dispatched nothing for >" + _recoveryStallTimeoutMs +
                             "ms (clusterSeqNo stuck at " + _receiver.LastClusterSeqNo + ")");

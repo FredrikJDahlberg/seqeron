@@ -43,5 +43,12 @@ public enum ClusterError {
      * A {@link Consumer}'s queue is under a {@code <snapshots>} policy, which only a client that writes and restores
      * snapshots can follow: an {@link Application} with a {@link SnapshotListener}.
      */
-    SNAPSHOTTED_QUEUE
+    SNAPSHOTTED_QUEUE,
+    /**
+     * This node's history does not hold what this instance needs: its queue starts after {@code groupSeqNo} 1 and no
+     * snapshot this instance has reaches it, the Replayer refused to resume where this instance stands, or the replayed
+     * history has a hole that did not close within the recovery-stall timeout. A restart repeats the first until a
+     * peer's snapshot file is copied in.
+     */
+    HISTORY_MISSING
 }

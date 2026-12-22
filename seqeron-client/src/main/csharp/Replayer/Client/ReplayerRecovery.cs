@@ -103,6 +103,10 @@ internal sealed class ReplayerRecovery
     // Report a hole in replayed history once per episode, not per frame.
     private bool _replayGapLogged;
 
+    /// <summary>Whether the replayed history skipped the frame after the last one dispatched, and no replay since has
+    /// held it. Each replay is retried, so it may yet close.</summary>
+    public bool HasHistoryHole { get; private set; }
+
     private bool _caughtUp;
 
     // The driver evicted this client from the queue and it has not rejoined: nothing live reaches it.
@@ -267,6 +271,7 @@ internal sealed class ReplayerRecovery
                 else if (!_replayGapLogged)
                 {
                     _replayGapLogged = true;
+                    HasHistoryHole = true;
                     Logger.Log(Logger.CoreComponent.ReplayerStreamReceiver, Logger.Severity.Warn,
                                Logger.CoreEventCode.QueueGap, _actions.MemberId,
                                "gap in REPLAYED history: expected groupSeqNo={0} got {1} — this node's recording " +
@@ -863,6 +868,7 @@ internal sealed class ReplayerRecovery
         _lastClusterSeqNo = clusterSeqNo;
         _lastGroupSeqNo = _event.GroupSeqNo;
         _replayGapLogged = false;
+        HasHistoryHole = false;
         _lastFramePosition = framePosition;
         if (!fromReplay && !_caughtUp && !_retainOverflowed)
         {

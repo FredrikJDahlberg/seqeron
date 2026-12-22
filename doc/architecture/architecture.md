@@ -412,7 +412,7 @@ costs a longer replay.
   log is a regulatory or audit record, copy it out first. Aeron's `ClusterBackup` is meant to keep such a copy, but
   seqeron neither starts nor tests it.
 - **Snapshot files become essential.** A client without a usable file can no longer rebuild its state from the queue.
-  It stops with an error until an operator copies the file from another instance of the same source.
+  It is fenced with `HISTORY_MISSING` until an operator copies the file from another instance of the same source.
 - **A member that is down too long may not catch up.** The others may have trimmed log that it still needs. It must then
   be rebuilt from a backup, with the conditions in §12.3.
 - **Every gateway and application must take part.** A plain `Consumer` cannot, and refuses to start on such a queue.

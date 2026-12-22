@@ -181,19 +181,18 @@ public sealed class ReplayerStreamReceiver : IDisposable
     /// dispatch the queue — <c>ReplayerRecovery</c>'s contiguity check, not the poll routing, decides what a queue
     /// frame is worth mid-walk.</summary>
     /// <returns>fragments consumed and snapshot records restored</returns>
-    /// <exception cref="InvalidOperationException">once this node's recording does not hold what recovery asked of
-    /// it</exception>
+    /// <exception cref="InvalidOperationException">on the poll after <see cref="Fault"/> was set</exception>
     public int Poll()
     {
+        if (_recovery.Fault != null)
+        {
+            throw new InvalidOperationException("[ReplayerStreamReceiver] " + _recovery.Fault);
+        }
+
         int work = 0;
         if (_controlSubscription != null)
         {
             work += _controlSubscription.Poll(_controlHandler, FragmentLimit);
-        }
-
-        if (_recovery.Fault != null)
-        {
-            throw new InvalidOperationException("[ReplayerStreamReceiver] " + _recovery.Fault);
         }
 
         // An image that goes away is an eviction; a queue not yet activated has never had one.
@@ -244,6 +243,14 @@ public sealed class ReplayerStreamReceiver : IDisposable
     /// <summary>Whether this client is following the live tail; revoked on a queue gap or an eviction from the queue,
     /// re-established at the seam.</summary>
     public bool IsCaughtUp => _recovery.IsCaughtUp;
+
+    /// <summary>Why this node's recording does not hold what recovery asked of it, or null. Latched: recovery has
+    /// stopped, and the next <see cref="Poll"/> raises it.</summary>
+    public string Fault => _recovery.Fault;
+
+    /// <summary>Whether the replayed history has a hole after the last frame dispatched, which a retry has not closed
+    /// yet.</summary>
+    public bool HasHistoryHole => _recovery.HasHistoryHole;
 
     /// <summary>Whether this node's queue does not start at <c>groupSeqNo</c> 1, which the next <see cref="Poll"/>
     /// raises.</summary>

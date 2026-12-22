@@ -121,6 +121,9 @@ final class ReplayerRecovery {
     /** Report a hole in replayed history once per episode, not per frame. */
     private boolean replayGapLogged;
 
+    /** A replay skipped past the frame after the last one dispatched, and nothing has been dispatched since. */
+    private boolean historyHole;
+
     private boolean caughtUp;
 
     /** The driver evicted this client from the queue and it has not rejoined: nothing live reaches it. */
@@ -266,6 +269,7 @@ final class ReplayerRecovery {
                     retainFrame(clusterSeqNo, groupSeqNo, buffer, offset, length, framePosition, receiveNs);
                 } else if (!replayGapLogged) {
                     replayGapLogged = true;
+                    historyHole = true;
                     Logger.log(Logger.CoreComponent.ReplayerStreamReceiver, Logger.Severity.Warn,
                                Logger.CoreEventCode.QueueGap, actions.memberId(),
                                "gap in REPLAYED history: expected groupSeqNo=%d got %d — this node's recording "
@@ -333,6 +337,14 @@ final class ReplayerRecovery {
     /** Whether {@link #fault()} is that this node's queue does not start at {@code groupSeqNo} 1: a cut, or a purge. */
     public boolean isQueueStartMissing() {
         return queueStartMissing;
+    }
+
+    /**
+     * Whether the replayed history skipped the frame after the last one dispatched, and no replay since has held it.
+     * Each replay is retried, so it may yet close.
+     */
+    public boolean hasHistoryHole() {
+        return historyHole;
     }
 
     /**
@@ -821,6 +833,7 @@ final class ReplayerRecovery {
         lastClusterSeqNo = clusterSeqNo;
         lastGroupSeqNo = event.groupSeqNo();
         replayGapLogged = false;
+        historyHole = false;
         lastFramePosition = framePosition;
         if (!fromReplay && !caughtUp && !retainOverflowed) {
             notifyCaughtUp();

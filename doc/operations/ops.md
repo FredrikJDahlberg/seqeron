@@ -554,6 +554,7 @@ and 70 is this repository's convention for "fenced, restart me". A gateway is no
 | `INGRESS_CONFIRM_FAULTED` | an own frame on the queue did not match the oldest pending one, most often because the sequencer rejected one (`seqeron_sequencer_rejected_ingress_total`) |
 | `GROUP_UNKNOWN` | a group the instance addresses is not in the log's group table (spec §16 A-9). A restart fences again: correct the group's name in the instance's configuration. A later topology load cannot add a group |
 | `CLIENT_PROTOCOL` | a hosted client broke the host protocol; raised by its `ClientProxy`, never by a direct façade. Restart both; if it recurs, the client's build is at fault |
+| `HISTORY_MISSING` | the node's history does not hold what the instance needs. A restart cures it if the instance has a snapshot file that reaches the history, and otherwise repeats it until a peer's file is copied in ([below](#an-instance-whose-history-is-gone)) |
 | `SNAPSHOTTED_QUEUE` | a `Consumer` on a cluster with a `<snapshots>` policy. A restart fences again: move the reader to an `Application` with a `SnapshotListener` |
 
 - **The standby takes over by itself**, if one is running. A fenced instance looks to the cluster like a
@@ -570,12 +571,17 @@ and 70 is this repository's convention for "fenced, restart me". A gateway is no
 ### An instance whose history is gone
 
 A `Gateway` or `Application` with no snapshot file that reaches its node's queue, on a node whose queue starts at a
-cut, cannot rebuild its state. It logs `FirstFrameNotOne`. This is not a fence: `doWork()` throws an
-`IllegalStateException` (C# `InvalidOperationException`), `onFenced` is never called, and the process exits with
-whatever its application makes of the exception. A `ClientProxy` running one host does not exit 70 for it; one running
-several (`proxy.hosts`) does. Alert on the log line, not on the exit code.
+cut, cannot rebuild its state. It logs `FirstFrameNotOne` and fences with `HISTORY_MISSING`. Two other cases raise the
+same fence, each with its detail:
 
-A restart repeats it until a file is copied in:
+- **The Replayer refused to resume where the instance stands**, or the recording does not hold the frame it stood at.
+  A restart begins again from its newest snapshot file.
+- **The replayed history has a hole** that no retry closed within the recovery-stall timeout, 60 s by default. An
+  instance that does not act fences on it too, since it cannot get past the hole. If a restart meets it again, the
+  node's history is at fault: restart the member, or the gateway host's Replayer, and see its log.
+
+With no file that reaches the queue, a restart repeats the fence until one is copied in, so give the supervisor a
+backoff:
 
 1. Stop the instance.
 2. Copy the newest `<round>.snapshot` from the snapshot directory of another instance of the same source into its own.

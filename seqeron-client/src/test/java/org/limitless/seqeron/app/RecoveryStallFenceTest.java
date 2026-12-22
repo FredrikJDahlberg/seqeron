@@ -29,7 +29,7 @@ class RecoveryStallFenceTest {
     @DisplayName("a cold start is never fenced, however long it takes")
     void coldStartNeverTrips() {
         for (long s = 0; s < 3600; s += 30) {
-            assertFalse(policy.onNotCaughtUp(seconds(s), STUCK),
+            assertFalse(policy.onNotCaughtUp(seconds(s), STUCK, false),
                         "second " + s + ": an instance that has never caught up must not be fenced");
         }
     }
@@ -39,13 +39,13 @@ class RecoveryStallFenceTest {
     void convergentRecoveryNeverTrips() {
         policy.onCaughtUp();
 
-        assertFalse(policy.onNotCaughtUp(seconds(0), STUCK)); // anchors the recovery clock
-        assertFalse(policy.onNotCaughtUp(seconds(10), STUCK));
-        assertFalse(policy.onNotCaughtUp(seconds(30), STUCK));
+        assertFalse(policy.onNotCaughtUp(seconds(0), STUCK, false)); // anchors the recovery clock
+        assertFalse(policy.onNotCaughtUp(seconds(10), STUCK, false));
+        assertFalse(policy.onNotCaughtUp(seconds(30), STUCK, false));
         policy.onCaughtUp(); // a normal re-walk converges well inside the deadline
 
-        assertFalse(policy.onNotCaughtUp(seconds(31), STUCK), "a fresh episode, not the old clock carried forward");
-        assertFalse(policy.onNotCaughtUp(seconds(50), STUCK));
+        assertFalse(policy.onNotCaughtUp(seconds(31), STUCK, false), "a fresh episode, not the old clock carried forward");
+        assertFalse(policy.onNotCaughtUp(seconds(50), STUCK, false));
     }
 
     @Test
@@ -53,25 +53,25 @@ class RecoveryStallFenceTest {
     void unconvergentRecoveryTrips() {
         policy.onCaughtUp(); // this instance has been live before — the deadline is armed
 
-        assertFalse(policy.onNotCaughtUp(seconds(0), STUCK)); // anchors the recovery clock
-        assertFalse(policy.onNotCaughtUp(seconds(30), STUCK));
-        assertFalse(policy.onNotCaughtUp(seconds(59), STUCK));
-        assertTrue(policy.onNotCaughtUp(seconds(60), STUCK), "recovery dispatched nothing for the whole deadline");
-        assertTrue(policy.onNotCaughtUp(seconds(61), STUCK), "stays tripped on every later observation");
+        assertFalse(policy.onNotCaughtUp(seconds(0), STUCK, false)); // anchors the recovery clock
+        assertFalse(policy.onNotCaughtUp(seconds(30), STUCK, false));
+        assertFalse(policy.onNotCaughtUp(seconds(59), STUCK, false));
+        assertTrue(policy.onNotCaughtUp(seconds(60), STUCK, false), "recovery dispatched nothing for the whole deadline");
+        assertTrue(policy.onNotCaughtUp(seconds(61), STUCK, false), "stays tripped on every later observation");
     }
 
     @Test
     @DisplayName("re-converging after a trip resets the clock for the next episode")
     void reconvergingAfterATripResetsTheClock() {
         policy.onCaughtUp();
-        policy.onNotCaughtUp(seconds(0), STUCK);
-        assertTrue(policy.onNotCaughtUp(seconds(60), STUCK));
+        policy.onNotCaughtUp(seconds(0), STUCK, false);
+        assertTrue(policy.onNotCaughtUp(seconds(60), STUCK, false));
 
         policy.onCaughtUp(); // recovers before the process is actually fenced (a slow but real re-walk)
 
-        assertFalse(policy.onNotCaughtUp(seconds(61), STUCK), "anchors a fresh episode rather than inheriting");
-        assertFalse(policy.onNotCaughtUp(seconds(90), STUCK));
-        assertTrue(policy.onNotCaughtUp(seconds(121), STUCK));
+        assertFalse(policy.onNotCaughtUp(seconds(61), STUCK, false), "anchors a fresh episode rather than inheriting");
+        assertFalse(policy.onNotCaughtUp(seconds(90), STUCK, false));
+        assertTrue(policy.onNotCaughtUp(seconds(121), STUCK, false));
     }
 
     @Test
@@ -82,7 +82,7 @@ class RecoveryStallFenceTest {
         policy.onCaughtUp();
 
         for (long s = 0; s < 3600; ++s) {
-            assertFalse(policy.onNotCaughtUp(seconds(s), 1000 + s),
+            assertFalse(policy.onNotCaughtUp(seconds(s), 1000 + s, false),
                         "second " + s + ": a recovery advancing its clusterSeqNo is converging");
         }
     }
@@ -92,10 +92,30 @@ class RecoveryStallFenceTest {
     void progressRestartsTheDeadline() {
         policy.onCaughtUp();
 
-        assertFalse(policy.onNotCaughtUp(seconds(0), 1000));
-        assertFalse(policy.onNotCaughtUp(seconds(59), 1000));
-        assertFalse(policy.onNotCaughtUp(seconds(59), 1001), "one frame dispatched — the deadline restarts here");
-        assertFalse(policy.onNotCaughtUp(seconds(118), 1001));
-        assertTrue(policy.onNotCaughtUp(seconds(119), 1001), "60s with the frontier frozen at the new value");
+        assertFalse(policy.onNotCaughtUp(seconds(0), 1000, false));
+        assertFalse(policy.onNotCaughtUp(seconds(59), 1000, false));
+        assertFalse(policy.onNotCaughtUp(seconds(59), 1001, false), "one frame dispatched — the deadline restarts here");
+        assertFalse(policy.onNotCaughtUp(seconds(118), 1001, false));
+        assertTrue(policy.onNotCaughtUp(seconds(119), 1001, false), "60s with the frontier frozen at the new value");
+    }
+
+    @Test
+    @DisplayName("a hole in the replayed history arms the fence before the first catch-up")
+    void aHoleArmsAColdStart() {
+        assertFalse(policy.onNotCaughtUp(seconds(500), STUCK, false), "a cold start waits without a bound");
+        assertFalse(policy.onNotCaughtUp(seconds(501), STUCK, true), "timed from the hole, not from the start");
+        assertFalse(policy.onNotCaughtUp(seconds(560), STUCK, true));
+        assertTrue(policy.onNotCaughtUp(seconds(561), STUCK, true));
+    }
+
+    @Test
+    @DisplayName("a hole that closes before the first catch-up disarms the fence")
+    void aClosedHoleDisarmsAColdStart() {
+        assertFalse(policy.onNotCaughtUp(seconds(0), STUCK, true));
+        assertFalse(policy.onNotCaughtUp(seconds(59), STUCK + 1, false), "a frame past the hole was dispatched");
+        assertFalse(policy.onNotCaughtUp(seconds(600), STUCK + 1, false), "a cold start again");
+        assertFalse(policy.onNotCaughtUp(seconds(601), STUCK + 1, true), "a later hole is timed afresh");
+        assertFalse(policy.onNotCaughtUp(seconds(660), STUCK + 1, true));
+        assertTrue(policy.onNotCaughtUp(seconds(661), STUCK + 1, true));
     }
 }

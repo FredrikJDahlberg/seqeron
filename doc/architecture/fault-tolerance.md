@@ -234,15 +234,19 @@ sequencer promote the standby (§2.2) whatever the application does next; it usu
 | `SNAPSHOT_UNRESTORABLE` | the instance cannot restore its newest confirmed snapshot (§3.4) |
 | `GROUP_UNKNOWN` | a group the instance addresses is not in the log's group table (spec §16 A-9) |
 | `CLIENT_PROTOCOL` | a hosted client broke the host protocol (`hosted-facade.md` §4); raised by a `ClientProxy`, never by a direct façade |
+| `HISTORY_MISSING` | the node's history does not hold what the instance needs: its queue starts after `groupSeqNo` 1 and no snapshot file the instance has reaches it, the Replayer refused to resume where the instance stands, or the replayed history has a hole that no replay closed for 60 s (the recovery-stall timeout) |
 | `SNAPSHOTTED_QUEUE` | a `Consumer`'s queue is under a `<snapshots>` policy: it showed the policy's row or a round's `SnapshotStarted`, or it starts at a cut. Only a client that writes and restores snapshots, an `Application`, can follow it |
 
 - **The queue-stall timer runs on local monotonic time.** Consensus time arrives in the very
   `ClusterHeartbeat` frames being watched for, so it would stop with the queue.
 - **A replay is not a stall.** The queue-stall check is suspended while the instance is not caught up. The
-  recovery-stall fence (`RecoveryStallFence`) covers that time instead, armed only after the first catch-up,
-  because a cold start replays the whole log and has no useful bound.
+  recovery-stall fence (`RecoveryStallFence`) covers that time instead, armed after the first catch-up,
+  because a cold start replays the whole log and has no useful bound, or by a hole in the replayed history, which
+  waiting does not close.
 - **A correct Replayer cannot trip it.** The recovery-stall timeout (60 s) exceeds the Replayer's longest
   pending wait of 20 s (spec §10.1).
+- **Any instance fences on missing history,** acting or not: it can never catch up on that history, so following the
+  queue further gains nothing.
 - **Only an instance that acts fences on a stall:** the designated gateway instance, or the replica on the
   leader's member (any replica off the cluster). Another holds nothing a stale view could act on, so it logs
   `QueueStalled` or `RecoveryStalled` once, keeps following the queue and recovering, and logs when the stall

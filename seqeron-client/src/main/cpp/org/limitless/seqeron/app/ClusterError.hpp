@@ -34,6 +34,11 @@ enum class ClusterError : std::uint8_t
     // A Consumer's queue is under a <snapshots> policy, which only a client that writes and restores snapshots can
     // follow: an Application with a snapshot listener.
     SnapshottedQueue,
+    // This node's history does not hold what this instance needs: its queue starts after groupSeqNo 1 and no snapshot
+    // this instance has reaches it, the Replayer refused to resume where this instance stands, or the replayed history
+    // has a hole that did not close within the recovery-stall timeout. A restart repeats the first until a peer's
+    // snapshot file is copied in.
+    HistoryMissing,
 };
 
 /**
@@ -64,6 +69,8 @@ inline const char* clusterErrorName(const ClusterError error)
             return "CLIENT_PROTOCOL";
         case ClusterError::SnapshottedQueue:
             return "SNAPSHOTTED_QUEUE";
+        case ClusterError::HistoryMissing:
+            return "HISTORY_MISSING";
     }
     return "UNKNOWN";
 }

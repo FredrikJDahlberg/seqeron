@@ -483,8 +483,9 @@ What changes for clients:
 - **A file older than the retained history** names a `cutPosition` below the queue's start, which the
   Replayer refuses (spec R-2), and an older file is tried, as for a file from another log.
 - **A walk on a truncated history is fatal.** With no usable file the client walks, and the first frame
-  is not `groupSeqNo` 1 (`FirstFrameNotOne`). The client stops, `doWork()` throwing
-  rather than fencing, until a peer's file is copied into its directory (§4.1), as it does on any history that does not reach the start of the queue.
+  is not `groupSeqNo` 1 (`FirstFrameNotOne`). The client is fenced with `HISTORY_MISSING`
+  until a peer's file is copied into its directory (§4.1), as it is on any history that does not reach the start of
+  the queue.
 - **Every application takes part.** With `<snapshots>` present, the loader requires `snapshot="true"` on
   every row, gateways and applications: a restart discards the queue below the cut. An application whose only
   output leaves the cluster is no exception: it has a row, and its instance that may publish submits the
