@@ -43,7 +43,9 @@ action; the façade releases its cluster session before raising it, and its queu
 end of that `doWork()`, so a fenced instance holds no Replayer slot. Causes: cluster session lost (on a `Gateway` instance that announced its activation on it, or not replaced within 20 s),
 ingress confirmation fault, recovery stall, queue stall, snapshot divergence, unrestorable snapshot, an addressed group the
 log lacks, a hosted client's protocol breach ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §2.1). Loss of the media driver
-is not a fence; it raises from `doWork()`.
+is not a fence; it raises from `doWork()`. Nor, on a `Gateway` or `Application`, is a node's queue that starts at a cut
+no snapshot file reaches (`FirstFrameNotOne`, [`ops.md`](../operations/ops.md#an-instance-whose-history-is-gone));
+a `Consumer` fences on it with `SNAPSHOTTED_QUEUE`.
 
 ## Execution model
 
