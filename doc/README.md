@@ -7,7 +7,8 @@ dated plans, reviews and measurements, which describe the code as it was when th
 
 1. [`../README.md`](../README.md): what seqeron is, its features and its limitations.
 2. [`architecture/overview.md`](architecture/overview.md): the design, the life of a message, the failure model and
-   the limits.
+   the limits. [`architecture/architecture.md`](architecture/architecture.md) covers the same ground in detail, with
+   diagrams.
 3. [`architecture/fault-tolerance.md`](architecture/fault-tolerance.md) §0–§2: recovery, leader failover, gateways.
 4. [`performance/ec2-results.md`](performance/ec2-results.md) §1: what a three-member cluster sustains, and the
    sizing rule.
@@ -24,6 +25,7 @@ the same ground in about 30 minutes.
 | document | contents |
 | --- | --- |
 | [`overview.md`](architecture/overview.md) | the design: each part, what it does and why, the life of a message, failures, limits |
+| [`architecture.md`](architecture/architecture.md) | the architecture in detail, with diagrams, for architects and engineers from finance: guarantees, failure and recovery, deployment, decisions, risks |
 | [`fault-tolerance.md`](architecture/fault-tolerance.md) | each failure and how each part recovers from it |
 | [`snapshot.md`](architecture/snapshot.md) | application snapshots, and cluster snapshots under a `<snapshots>` policy |
 | [`upgrades.md`](architecture/upgrades.md) | the versioning policy that holds today; §6 says which parts of the proposed upgrade model are built |
@@ -64,6 +66,7 @@ presents the measurements of 11 and 13 November.
 
 | document | contents |
 | --- | --- |
+| [`implementation-guide.md`](development/implementation-guide.md) | learning the code base: the classes, a message through the source, tests, making a change, exercises |
 | [`building.md`](development/building.md) | each language's build, the unit, integration and system tests, the examples |
 | [`releasing.md`](development/releasing.md) | cutting a release |
 

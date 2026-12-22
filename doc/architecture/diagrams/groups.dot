@@ -1,0 +1,15 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph groups {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=LR; ranksep=0.9;
+  o [label="NewOrder\ngroupMask = orders", fillcolor="#DFF1DF", color="#4B7B4B"]; t [label="Execution\ngroupMask = orders | trades", fillcolor="#DFF1DF", color="#4B7B4B"]; s [label="LeadershipChanged\nsystem message"];
+  seq [label="Sequencer\none clusterSeqNo\nfor all groups"];
+  subgraph cluster_q { label="Queues on every member"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    q1 [shape=plain, style="", label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#DCE9F7"><TR><TD COLSPAN="4"><B>orders</B> (groupId 1)</TD></TR><TR><TD>groupSeqNo</TD><TD>7</TD><TD>8</TD><TD>9</TD></TR><TR><TD>clusterSeqNo</TD><TD>101</TD><TD>102</TD><TD>103</TD></TR></TABLE>>];
+    q2 [shape=plain, style="", label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="5" BGCOLOR="#DCE9F7"><TR><TD COLSPAN="3"><B>trades</B> (groupId 2)</TD></TR><TR><TD>groupSeqNo</TD><TD>4</TD><TD>5</TD></TR><TR><TD>clusterSeqNo</TD><TD>102</TD><TD>103</TD></TR></TABLE>>]; }
+  oms [label="Order management", fillcolor="#DFF1DF", color="#4B7B4B"]; post [label="Post-trade", fillcolor="#DFF1DF", color="#4B7B4B"];
+  o -> seq [label="becomes 101"]; t -> seq [label="becomes 102"]; s -> seq [label="becomes 103"];
+  seq -> q1 [label="101, 102, 103"]; seq -> q2 [label="102, 103"]; q1 -> oms; q2 -> post;
+}

@@ -1,0 +1,23 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph member {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.5; ranksep=0.55;
+  ing [label="Producers", fillcolor="#DFF1DF", color="#4B7B4B"]; peers [label="Other members", fillcolor="#EBEBEB", color="#777777"];
+  subgraph cluster_jvm { label="Cluster member:\lone JVM\l"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    cm [label="Consensus module\n(Aeron Cluster)", fillcolor="#EBEBEB", color="#777777"]; arch [label="Archive\n(Aeron Archive)", fillcolor="#EBEBEB", color="#777777"];
+    log [label="Raft log recording:\nthe only copy of history", shape=cylinder, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"];
+    svc [label="SequencerService + Sequencer\nreplicated state: numbering, election,\nadmission, snapshot rounds"];
+    qa [label="QueueAgent + Sequencer\nderives and publishes\nthe live queues"];
+    rep [label="Replayer + Sequencer\nderives history on demand,\nfrom checkpoints"];
+  }
+  q [label="Queues, one per group\naeron:ipc, node-local", shape=cds, style=filled, margin="0.25,0.1"];
+  apps [label="Clients on this host", fillcolor="#DFF1DF", color="#4B7B4B"];
+  ing -> cm [label="  ingress: IPC or UDP"]; peers -> cm [dir=both, label="  replication, votes"];
+  cm -> arch [label="log stream  "]; arch -> log [label="  write"];
+  cm -> svc [label="  committed entries"];
+  log -> qa [label="  committed\n  entries"]; log -> rep [label="  committed entries"];
+  svc -> rep [style=dashed, label="  start state, cuts"];
+  qa -> q [label="  live"]; q -> apps [label="  untethered"]; rep -> apps [label="  replay, on request"];
+}

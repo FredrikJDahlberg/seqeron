@@ -1,0 +1,13 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph gateway_states {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; ranksep=0.6; nodesep=1.3;
+  start [shape=point, width=0.12];
+  r [label="REPLAYING\ngate shut"]; p [label="PASSIVE\nhot standby, follows the queue"]; w [label="PASSIVE, announcing\nGatewayStarted placed, not yet on the queue"]; s [label="SERVING\ngate open", fillcolor="#DFF1DF", color="#4B7B4B", penwidth=2]; x [label="FENCED\nsession released,\nprocess exits", fillcolor="#F8DCDC", color="#A04545"];
+  start -> r; r -> p [label="  caught up"];
+  p -> w [label="  GatewayActive names\n  this instance"]; w -> s [label="  own GatewayStarted\n  is on the queue"];
+  w -> p [label="  sibling\n  named"]; s -> p [label="GatewayActive names\na sibling   "];
+  s -> x [label="  session lost, queue or\n  recovery stalled, ..."]; {rank=same; s; x;}
+}

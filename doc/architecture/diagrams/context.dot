@@ -1,0 +1,22 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph context {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB;
+  subgraph cluster_ext { label="Outside the trusted network"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    venue [label="Exchange or venue", fillcolor="#EBEBEB", color="#777777"]; client [label="Client or counterparty", fillcolor="#EBEBEB", color="#777777"]; }
+  subgraph cluster_gw { label="Edge: active and\lhot-standby pairs\l"; labelloc=b; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    gwA [label="Order gateway\nactive", fillcolor="#DFF1DF", color="#4B7B4B"]; gwB [label="Order gateway\nstandby", fillcolor="#DFF1DF", color="#4B7B4B"]; md [label="Market data gateway\nactive (standby not shown)", fillcolor="#DFF1DF", color="#4B7B4B"]; }
+  subgraph cluster_core { label="seqeron cluster: one log"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=r;
+    m0 [label="Member 0\nleader"]; m1 [label="Member 1\nfollower"]; m2 [label="Member 2\nfollower"];
+    m0 -> m1 [dir=both, label="Raft"]; m1 -> m2 [dir=both, label="Raft"]; {rank=same; m0; m1; m2;} }
+  subgraph cluster_apps { label="Replicated services: one replica beside each member"; labelloc=b; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    a0 [label="Risk, OMS, ...\nreplica 0: publishes", fillcolor="#DFF1DF", color="#4B7B4B"]; a1 [label="Risk, OMS, ...\nreplica 1: silent", fillcolor="#DFF1DF", color="#4B7B4B"]; a2 [label="Risk, OMS, ...\nreplica 2: silent", fillcolor="#DFF1DF", color="#4B7B4B"]; }
+  op [label="clusterctl\noperator tool"];
+  client -> gwA [label="  orders", dir=both]; venue -> md [label="  prices"]; client -> gwB [style=dashed, arrowhead=none];
+  gwA -> m0 [label="submit"]; md -> m0 [label="submit"]; op -> m0 [label="  topology,\n  activate"];
+  gwB -> m0 [style=dashed, label="session only"];
+  m0 -> a0 [label="queue    "]; m1 -> a1 [label="  queue"]; m2 -> a2 [label="  queue"];
+  m0 -> a0 [dir=back, label="    submit"];
+}

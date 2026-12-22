@@ -1,0 +1,18 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph snapshot_round {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.5;
+  due [label="1  Round due\ninterval, bytes or operator request;\nreplicated state"];
+  tog [label="2  Leader requests Aeron's\nSNAPSHOT cluster action"];
+  subgraph cluster_all { label="Every\lmember\l"; labelloc=b; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    mark [label="3  Sequencer emits SnapshotStarted:\nits clusterSeqNo is the cut R"]; st [label="4  Sequencer state written\nto the cluster snapshot", shape=cylinder, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"]; }
+  subgraph cluster_inst { label="Every instance\lof every source\l"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=r;
+    ser [label="5  Serialize state at R\ninto a local file", fillcolor="#DFF1DF", color="#4B7B4B"]; cmp [label="7  Compare count, length and CRC32C\nwith the sequenced SnapshotEnd", fillcolor="#DFF1DF", color="#4B7B4B"]; }
+  end [label="6  The publishing instance\nsubmits SnapshotEnd (digest only)", fillcolor="#DFF1DF", color="#4B7B4B"];
+  ok [label="8  File confirmed, forced to disk", shape=cylinder, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"]; bad [label="Fence:\nSNAPSHOT_DIVERGED", fillcolor="#F8DCDC", color="#A04545"];
+  safe [label="9  Cut is restart-safe on this member once every\ninstance on it that joined has confirmed"];
+  purge [label="10  Move queue starts to the cut;\ntrim the log below the older of the\ntwo newest restart-safe snapshots"];
+  due -> tog -> mark -> st; mark -> ser; ser -> end -> cmp; ser -> cmp; cmp -> ok [label="  equal"]; cmp -> bad [label="different   "]; ok -> safe -> purge; st -> safe [style=dashed];
+}

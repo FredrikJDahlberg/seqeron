@@ -1,0 +1,12 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph pending_frame {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=LR; nodesep=0.5; ranksep=0.75;
+  n [label="", shape=point, width=0.12, color="#444444", fillcolor="#444444"];
+  p [label="Pending\ncopy held with its\nsession and term", fillcolor="#DFF1DF", color="#4B7B4B"]; s [label="Settled\non the queue", fillcolor="#DFF1DF", color="#4B7B4B", penwidth=2]; m [label="Missing\ncan no longer be sequenced"];
+  g [label="Dropped\nderive it again from the state"]; f [label="Tracker faulted\nfence: INGRESS_CONFIRM_FAULTED", fillcolor="#F8DCDC", color="#A04545"];
+  n -> p [label="track"]; p -> s [label="onSequenced: the oldest\nown frame, and equal"]; p -> m [label="LeadershipChanged with a later term,\nor SessionClosed for its session"];
+  m -> p [label="Gateway: resendMissing", color="#2E6DA4", fontcolor="#2E6DA4"]; m -> g [label="Application: dropMissing", color="#2E6DA4", fontcolor="#2E6DA4"]; p -> f [label="own frame that differs"];
+}

@@ -1,0 +1,18 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph recovery {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.6; ranksep=0.55;
+  s [label="Start", shape=oval];
+  f [label="Confirmed\nsnapshot file?", shape=diamond, style=filled, fillcolor="#FFFFFF", margin="0.06,0.06"];
+  c [label="Check the cut\nis it in this log?", shape=diamond, style=filled, fillcolor="#FFFFFF", margin="0.06,0.06"];
+  rs [label="Restore\nread the file's records"]; w [label="Walk\nreplay from groupSeqNo 1"];
+  r [label="Resume\nreplay from the last\ndelivered frame, or the cut;\nlive frames are retained"];
+  l [label="Live\nreading the queue", fillcolor="#DFF1DF", color="#4B7B4B", penwidth=2];
+  x [label="Stop or fence", fillcolor="#F8DCDC", color="#A04545"];
+  s -> f; f -> c [label="  yes"]; f -> w [label="    none"]; c -> rs [label="yes"]; f -> c [dir=back, label="no: try the\nolder file   "];
+  rs -> r; r -> l [label="replay meets\nthe live queue"]; w -> l [label="  replay meets\nthe live queue"];
+  r -> l [dir=back, label="   gap in groupSeqNo,\n   or dropped as too slow"];
+  w -> x [label="  first frame\n  is not 1"];
+}

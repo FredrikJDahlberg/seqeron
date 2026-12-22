@@ -1,0 +1,17 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph gateway_host {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; ranksep=0.55; nodesep=0.5; compound=true;
+  subgraph cluster_m { label="Cluster member"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    log [label="Raft log\nrecording", shape=cylinder, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"]; ing [label="Ingress", fillcolor="#EBEBEB", color="#777777"]; }
+  subgraph cluster_h { label="Gateway host:\lno member, no vote\l"; labelloc=b; style="rounded"; color="#8899AA"; fontsize=12; labeljust=r;
+    relay [label="Relay + Sequencer\nderives the queues"]; q [label="Local queues", shape=cds, style=filled, margin="0.25,0.1"]; rec [label="Queue\nrecordings", shape=cylinder, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"]; rep [label="Replayer"];
+    gw [label="Java or C# application\nwith a direct façade", fillcolor="#DFF1DF", color="#4B7B4B"];
+    cp [label="ClientProxy (Java)\nruns the real façade"]; stub [label="C++ application\nwith a thin stub", fillcolor="#DFF1DF", color="#4B7B4B"];
+  }
+  log -> relay [label="archive replay over UDP   "]; relay -> q; q -> rec [label="record   "]; rec -> rep; q -> gw [label="  live"]; rep -> gw [label="replay  "];
+  q -> cp [label="    live"]; cp -> stub [label="events   "]; cp -> stub [dir=back, label="  commands"];
+  ing -> gw [dir=back, label="  submit over UDP"]; ing -> cp [dir=back, label="  submit over UDP"];
+}

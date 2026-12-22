@@ -1,0 +1,26 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph packages {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.3; ranksep=0.55;
+  subgraph cluster_service { label="seqeron-service: a member, a gateway host, the tools"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    tools [label="tools\nClusterCtl, ClusterProbe,\nSbeLogPrinter"];
+    metrics [label="metrics\nMetricsExporter"];
+    proxy [label="proxy\nClientProxy"];
+    server [label="replayer.server\nReplayerServer, ReplayerService,\nQueueAgent, LogFollower"];
+    sequencer [label="sequencer\nSequencerServer, SequencerService,\nSequencer, LogDeriver"];
+  }
+  subgraph cluster_client { label="seqeron-client: what an application depends on"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    app [label="app\nApplication, Gateway, Consumer", fillcolor="#DFF1DF", color="#4B7B4B"];
+    rclient [label="replayer.client\nReplayerStreamReceiver,\nReplayerRecovery, SnapshotStore", fillcolor="#DFF1DF", color="#4B7B4B"];
+    sclient [label="sequencer.client\nClusterStreamSender,\nIngressPublisher, PendingSends", fillcolor="#DFF1DF", color="#4B7B4B"];
+    protocol [label="protocol\nFrameLayer, SystemFrame,\nSequencedFrameDecoder, PortLayout", fillcolor="#DFF1DF", color="#4B7B4B"];
+    util [label="util\nLogger, Clocks", fillcolor="#DFF1DF", color="#4B7B4B"];
+    sbe [label="generated SBE codecs\nfrom src/main/sbe/*.xml", fillcolor="#EBEBEB", color="#777777"];
+  }
+  server -> sequencer [label="  LogDeriver"]; sequencer -> server [label="  launches  ", style=dashed];
+  proxy -> app [label="  runs the façades"]; tools -> sclient; tools -> rclient;
+  sequencer -> protocol; server -> protocol; metrics -> protocol;
+  app -> sclient; app -> rclient; sclient -> protocol; rclient -> protocol; protocol -> sbe; protocol -> util [style=invis];
+}
