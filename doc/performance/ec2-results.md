@@ -413,8 +413,8 @@ from 465656 and 909483 with `KNEE_MAX=5000000`. The cold replay is `replay-remot
 - Latency: `hop-matrix.sh` with `HOP_RATES="20000 100000 400000"`, `HOP_REPEATS=5`, `HOP_SECONDS=30` and
   `HOP_PAYLOADS=100`.
 - `pendingCapacity`: single steps with `KNEE_SECONDS=10`, `KNEE_RUNS=8` (5 for Java) and `HOP_MODES="hosted-spin@1024
-  hosted-spin@4096 hosted-spin@16384"`, or `java@…`. The `@` suffix is not in the repository yet.
-- The Java client: the same two scripts with `HOP_MODES=java`. That mode and `JavaHopBench` are not in the repository yet.
+  hosted-spin@4096 hosted-spin@16384"`, or `java@…`. The number after `@` is the limit.
+- The Java client: the same two scripts with `HOP_MODES=java`. It runs `JavaHopBench`.
 - Failover: `hop-gate-edge.sh` with `HOP_EDGE_ARMS=hosted`, `MULTIHOST_HOST_CPUS=2-5` and `MULTIHOST_BENCH_CPUS=6-7`.
 - Cold replay: `replay-remote.sh` with `REPLAY_PRELOAD=4000000` and `REPLAY_COLD=1`, without and with
   `REPLAY_LOAD_DURING=1`.
