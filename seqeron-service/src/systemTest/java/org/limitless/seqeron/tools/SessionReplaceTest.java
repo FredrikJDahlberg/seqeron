@@ -21,7 +21,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * A client whose cluster session is lost opens a new one rather than fencing, both when the
- * client went quiet and when the cluster went away, and its duty cycle keeps running while an attempt is pending; and
+ * client went quiet and when the cluster went away, unless the session outlives the cluster's absence; its duty cycle
+ * keeps running while an attempt is pending; and
  * a gateway standby that loses its session in the same outage as the active instance takes the role over rather than
  * fencing too. The client is {@code TestApplication} on a follower. Its IPC ingress attempt never answers on a
  * follower and times out after IPC_CONNECT_TIMEOUT_MS, so a replacement that blocked the duty cycle would log a
@@ -29,8 +30,10 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * <ol>
  *   <li>The application is SIGSTOPped past the cluster's 5 s session timeout, then resumed.
- *   <li>The other two members are SIGSTOPped long enough for the client's 5 s new-leader timeout to close its
- *       session, short enough for the members' 10 s service interval to survive.
+ *   <li>The other two members are SIGSTOPped, long enough for the old leader to find the client's session timed out
+ *       when it wakes, short enough for the members' 10 s service interval to survive. The old leader usually closes
+ *       the session then, and it must be replaced. If another member is elected first, the session may be kept, and
+ *       must still work.
  *   <li>GW-T-A, the designated gateway, on the leader and GW-T-B, the standby, beside the application are both
  *       stopped. The cluster times out both sessions and GW-T-A's closing promotes GW-T-B, which replaces its lost
  *       session and opens its gate; GW-T-A steps down rather than fencing.
@@ -101,6 +104,7 @@ class SessionReplaceTest {
         }
 
         final int phase2Before = replaced(app);
+        final int phase2Line = app.lines("").size();
         final List<ClusterProcesses.Child> others = new ArrayList<>();
         for (int m = 0; m < ClusterProcesses.MEMBERS; m++) {
             if (m != appMember) {
@@ -108,9 +112,10 @@ class SessionReplaceTest {
             }
         }
         pause(others, QUORUM_PAUSE_SECS);
-        awaitReplaced(app, phase2Before);
-        final int phase2 = replaced(app) - phase2Before;
+        poll(() -> replaced(app) > phase2Before || sessionKept(app, phase2Line), REPLACE_TIMEOUT_SECS);
         Thread.sleep(2000);
+        final int phase2 = replaced(app) - phase2Before;
+        final boolean phase2Kept = phase2 == 0 && sessionKept(app, phase2Line);
 
         // Without its <snapshots> element: the consensus module resets every session's inactivity clock at each
         // snapshot, so a round every 2 s would keep the paused pair's sessions from ever timing out.
@@ -138,16 +143,18 @@ class SessionReplaceTest {
         }
         final boolean appUp = app.isAlive();
         final int fenced = app.lines("FENCED").size();
-        System.out.printf("members down: %s; replacements: paused %d, quorum lost %d; longest silence %d ms%n"
+        System.out.printf("members down: %s; replacements: paused %d, quorum lost %d (session kept: %b); "
+                          + "longest silence %d ms%n"
                           + "application running / fences: %b / %d; GW-T-B gate opened / fences: %d / %d%n",
-                          down, phase1, phase2, silenceMs, appUp, fenced, gatewayBOpen, gatewayBFenced);
+                          down, phase1, phase2, phase2Kept, silenceMs, appUp, fenced, gatewayBOpen, gatewayBFenced);
         final long silence = silenceMs;
 
         assertAll(
             () -> assertTrue(down.isEmpty(), "members down: " + down),
             () -> assertTrue(phase1 >= 1, "no replacement after the application was paused"),
             () -> assertTrue(silence < SILENCE_LIMIT_MS, "heartbeat silence " + silence + " ms during phase 1"),
-            () -> assertTrue(phase2 >= 1, "no replacement after the quorum was lost"),
+            () -> assertTrue(phase2 >= 1 || phase2Kept,
+                             "the session neither replaced nor working after the quorum was lost"),
             () -> assertTrue(appUp, "the application exited"),
             () -> assertEquals(0, fenced, "the application was fenced"),
             () -> assertTrue(gatewayBOpen >= 1, "GW-T-B did not open its gate after the pause"),
@@ -174,6 +181,16 @@ class SessionReplaceTest {
     private static boolean awaitReplaced(final ClusterProcesses.Child app, final int before)
         throws InterruptedException {
         return poll(() -> replaced(app) > before, REPLACE_TIMEOUT_SECS);
+    }
+
+    /**
+     * Whether the session in use since {@code line} works: its marker was sequenced if the application leads, and its
+     * keep-alives are taken again if not, since only the leader's replica publishes.
+     */
+    private static boolean sessionKept(final ClusterProcesses.Child app, final int line) {
+        return afterLine(app, line, "now leading") > 0
+            ? afterLine(app, line, "first marker since leading sequenced") > 0
+            : afterLine(app, line, "keep-alive accepted") > 0;
     }
 
     private static int afterLine(final ClusterProcesses.Child child, final int line, final String text) {
