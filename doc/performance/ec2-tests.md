@@ -51,7 +51,7 @@ against the arm, each run with a 30 s warm-up that is discarded and 120 s measur
 | payload sweep | 1 KiB, 8 KiB (256 B only if the 1 KiB cell fails) | 20k; 1 KiB also 100k | `direct`, `hosted-spin` | 5 |
 | knee | 18 B, 1 KiB | ramp to saturation | `direct`, `hosted-spin` | 2 |
 | soak | 256 B | 20k for 1 h | `direct`, `hosted-spin` | 1 |
-| gate edge | 18 B | flood, leader paused 4.5 s | `hosted` and `direct`, both off the cluster on the fourth host | 5 |
+| gate edge | 100 B | flood, leader paused 4.5 s | `hosted` and `direct`, both off the cluster on the fourth host | 5 |
 
 The gate-edge set records, per run, the commands offered, sequenced and lost, any sequenced twice or out of order, the
 commands the host dropped at the edge and how long the gate was shut; the hosted arm must lose at least what the host
@@ -258,7 +258,7 @@ are in §5.
 ### Test 3: replay across a network, and the cost of a forced archive
 
 Every replay in the suites is served over loopback or IPC, which loses nothing and has no bandwidth limit.
-`replay-remote.sh` repeats `ReplayColdStartTest`'s measurement twice against one preloaded cluster: a cold
+`replay-remote.sh` repeats `ReplayColdStartTest`'s measurement, with 100-byte frames, twice against one preloaded cluster: a cold
 `ClusterProbe follow` on member 1, replayed over `aeron:ipc`, and a gateway host on a fourth host, whose relay copies
 the queue recording over UDP before a cold follow replays it there. Each phase checks the replica delivered every
 preloaded frame, and with `REPLAY_COLD=1` starts on an empty page cache.

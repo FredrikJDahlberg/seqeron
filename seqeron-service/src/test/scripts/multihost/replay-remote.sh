@@ -2,15 +2,14 @@
 # replay-remote.sh — a cold replica's replay of a member's history, member-local and from another host
 #. ReplayColdStartTest's measurement, with the second replica across a network.
 #
-#   1. A fresh cluster; REPLAY_PRELOAD ProbeMarkers flooded at ingress from member 0's host, padded to 193 bytes as
-#      ReplayColdStartTest pads them.
+#   1. A fresh cluster; REPLAY_PRELOAD ProbeMarkers flooded at ingress from member 0's host, padded to 100 bytes.
 #   2. Local: a cold ClusterProbe follow on member 1, replayed by member 1's Replayer over aeron:ipc.
 #   3. Remote: a gateway host on MULTIHOST_CLIENT, whose relay copies member 0's queue recording over UDP, and a cold
 #      follow there, replayed off the host's own recording.
 #
 # Each phase prints its elapsed time from its JVM's start, which that time includes, so a preload that replays in
-# about a second measures the JVM; 4,000,000 frames (about 700 MB) is a rate. With REPLAY_LOAD_DURING=1, four times
-# the preload more is flooded through both phases.
+# about a second measures the JVM; 4,000,000 frames (about 900 MB of log) is a rate. With REPLAY_LOAD_DURING=1, four
+# times the preload more is flooded through both phases.
 #
 #   REPLAY_PRELOAD       frames flooded before the replicas start   (default 400000)
 #   REPLAY_LOAD_DURING   1 floods more while they catch up          (default 0)
@@ -32,7 +31,7 @@ LOAD_DURING="${REPLAY_LOAD_DURING:-0}"
 COLD="${REPLAY_COLD:-0}"
 TIMEOUT="${REPLAY_TIMEOUT:-600}"
 PROBE=org.limitless.seqeron.tools.ClusterProbe
-FILLER=-Dprobe.fillerBytes=175
+FILLER=-Dprobe.fillerBytes=82
 
 mkdir -p "${MULTIHOST_RESULTS}"
 RESULTS="${MULTIHOST_RESULTS}/replay-$(date -u +%Y%m%dT%H%M%SZ).txt"
