@@ -78,6 +78,7 @@ presents the measurements of 11 and 13 November.
 | [`plans/disk-load-plan.md`](records/plans/disk-load-plan.md) | step 2a done (queues derived from the log), 3 and 4 in, 2b retired, 5 not implemented |
 | [`plans/queue-off-duty-cycle-plan.md`](records/plans/queue-off-duty-cycle-plan.md) | steps 1–5 implemented |
 | [`plans/snapshot-offload.md`](records/plans/snapshot-offload.md) | proposed; nothing implemented |
+| [`plans/client-host-warm-up.md`](records/plans/client-host-warm-up.md) | 2026-12-23: proposed; nothing implemented |
 | [`plans/upgrade-model.md`](records/plans/upgrade-model.md) | proposed: specified snapshot records, upcasters, an enforced rollout order, moving consumers to a new source, adding groups; `architecture/upgrades.md` §6 tracks what is built |
 | [`reviews/enterprise-review.md`](records/reviews/enterprise-review.md) | 2026-11-15, v0.18.0; issues 4 and 6 answered by the queue-off-duty-cycle plan |
 | [`reviews/service-review.md`](records/reviews/service-review.md) | 2026-11-13, v0.18.0; every finding fixed or settled |
