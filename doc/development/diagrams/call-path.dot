@@ -1,0 +1,23 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph call_path {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.5; ranksep=0.42;
+  subgraph cluster_p { label="Producer process, duty-cycle thread"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    p1 [label="Application.publish / Gateway.publish\ngate open?", fillcolor="#DFF1DF", color="#4B7B4B"]; p2 [label="Session.publishPayload\nadd own group to the mask", fillcolor="#DFF1DF", color="#4B7B4B"];
+    p3 [label="IngressPublisher.publishPayload\nSystemFrame.wrapPayload; tracker holding or full?", fillcolor="#DFF1DF", color="#4B7B4B"]; p4 [label="ClusterStreamSender.send\none offer, never blocks", fillcolor="#DFF1DF", color="#4B7B4B"];
+    p5 [label="PendingSends.track\nkeeps a copy", fillcolor="#DFF1DF", color="#4B7B4B"]; }
+  raft [label="Aeron Cluster: append, replicate, commit", fillcolor="#EBEBEB", color="#777777"];
+  subgraph cluster_m { label="Every member"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    s1 [label="SequencerService.onSessionMessage\nservice thread"]; s2 [label="Sequencer.sequenceMessage\nadvances the replicated state"];
+    d1 [label="QueueAgent.doWork\nqueues thread, up to the commit position"]; d2 [label="LogDeriver.onLogEntry"]; d3 [label="Sequencer.sequenceMessage\na second instance, same result"];
+    d4 [label="EntryFrames.flush -> QueueEmitter.publish\nthe frame lands at its predicted position"]; }
+  q [label="Queue of each addressed group", shape=cds, style=filled, margin="0.25,0.1"];
+  subgraph cluster_c { label="Every client on that host, the producer included"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    c1 [label="ReplayerStreamReceiver.poll", fillcolor="#DFF1DF", color="#4B7B4B"]; c2 [label="ReplayerRecovery.onFrame\nnext groupSeqNo?", fillcolor="#DFF1DF", color="#4B7B4B"]; c3 [label="Session.onSequenced\nPendingSends.onSequenced settles own copy", fillcolor="#DFF1DF", color="#4B7B4B"];
+    c4 [label="Listener.onSequenced", fillcolor="#DFF1DF", color="#4B7B4B"]; }
+  p1 -> p2 -> p3 -> p4; p3 -> p5 [label="  after a successful send"]; p4 -> raft [label="  IPC or UDP"];
+  raft -> s1 -> s2; raft -> d1 -> d2 -> d3 -> d4 -> q; q -> c1 -> c2 -> c3 -> c4;
+  s2 -> d1 [style=invis, constraint=false];
+}

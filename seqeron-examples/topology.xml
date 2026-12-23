@@ -29,7 +29,7 @@
                  description="seqeron-examples gateway_app standby"/>
     </gateways>
 
-    <!-- ColocatedApp, Java and C++: sourceIds 11 and 12; SnapshotApp, Java and C++: 14 and 15 (spec §5).
+    <!-- ColocatedApp, Java and C++: sourceIds 11 and 12; SnapshotApp, Java: 14 (spec §5).
          <snapshots> needs snapshot="true" on every row; only a SnapshotListener takes part. -->
     <applications>
         <application name="COLO-EX-J" sourceId="11" group="applications" snapshot="true"
@@ -38,8 +38,6 @@
                      description="seqeron-examples colocated_app"/>
         <application name="SNAP-EX-J" sourceId="14" group="applications" snapshot="true"
                      description="seqeron-examples SnapshotApp.java"/>
-        <application name="SNAP-EX-C" sourceId="15" group="applications" snapshot="true"
-                     description="seqeron-examples snapshot_app"/>
     </applications>
 
     <!-- A round every 10 s of cluster time; clusterctl.sh request-snapshot starts one at once. -->

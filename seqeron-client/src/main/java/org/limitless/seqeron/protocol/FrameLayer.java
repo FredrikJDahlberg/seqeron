@@ -31,8 +31,9 @@ public final class FrameLayer {
 
     /**
      * The queue: the node-local IPC stream every node republishes each sequenced frame on, in {@code
-     * clusterSeqNo} order, and records into its own archive. Co-located apps follow it live. Each group's queue
-     * is this channel on its own stream, {@link #queueStreamId}.
+     * clusterSeqNo} order. Co-located apps follow it live. A member does not record it but derives it from its Raft
+     * log; a gateway host records it into its own archive. Each group's queue is this channel on its own stream,
+     * {@link #queueStreamId}.
      */
     public static final String QUEUE_CHANNEL = "aeron:ipc?alias=seqeron-queue";
 

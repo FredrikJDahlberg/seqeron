@@ -1,0 +1,21 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph threads {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.45; ranksep=0.6;
+  driver [label="Media driver: 3 threads\nconductor, sender, receiver", fillcolor="#EBEBEB", color="#777777"]; arch [label="Archive: 3 threads\nconductor, recorder, replayer", fillcolor="#EBEBEB", color="#777777"];
+  cm [label="Consensus module: 1 thread\nAeron Cluster", fillcolor="#EBEBEB", color="#777777"];
+  seg [label="Raft log\nsegment files", shape=cylinder, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"];
+  cp [label="commit-position\ncounter", shape=note, style=filled, fillcolor="#FBF0CF", color="#9A7B1F"];
+  svc [label="Clustered service: 1 thread\nSequencerService + Sequencer"];
+  hand [label="DerivationStart (AtomicReference)\ntopologyRows, cuts (ConcurrentLinkedQueue)", shape=note, style=filled, fillcolor="#FFFFFF"];
+  qa [label="queues-<memberId>\nQueueAgent + LogDeriver + QueueEmitter"]; rep [label="replayer-<memberId>\nReplayerService + DerivingReplayer"];
+  q [label="Queues\nstream 2000 + groupId", shape=cds, style=filled, margin="0.25,0.1"];
+  apps [label="Client processes\none duty-cycle thread each", fillcolor="#DFF1DF", color="#4B7B4B"];
+  driver -> cm [label="  ingress, votes"]; cm -> arch [label="  log stream", constraint=false]; arch -> seg [label="  write"];
+  cm -> cp [label="  advance"]; cm -> svc [label="  committed entries"];
+  svc -> hand; hand -> rep; hand -> qa [label="  DerivationStart only"];
+  seg -> qa [label="  RecordingReader"]; cp -> qa; seg -> rep [label="  RecordingReader"]; cp -> rep;
+  qa -> q [label="  offer"]; q -> apps [label="  live"]; rep -> apps [label="  streams 201, 203"]; apps -> rep [label="  stream 202", constraint=false];
+}

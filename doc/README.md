@@ -7,7 +7,8 @@ dated plans, reviews and measurements, which describe the code as it was when th
 
 1. [`../README.md`](../README.md): what seqeron is, its features and its limitations.
 2. [`architecture/overview.md`](architecture/overview.md): the design, the life of a message, the failure model and
-   the limits.
+   the limits. [`architecture/architecture.md`](architecture/architecture.md) covers the same ground in detail, with
+   diagrams.
 3. [`architecture/fault-tolerance.md`](architecture/fault-tolerance.md) §0–§2: recovery, leader failover, gateways.
 4. [`performance/ec2-results.md`](performance/ec2-results.md) §1: what a three-member cluster sustains, and the
    sizing rule.
@@ -24,6 +25,7 @@ the same ground in about 30 minutes.
 | document | contents |
 | --- | --- |
 | [`overview.md`](architecture/overview.md) | the design: each part, what it does and why, the life of a message, failures, limits |
+| [`architecture.md`](architecture/architecture.md) | the architecture in detail, with diagrams, for architects and engineers from finance: guarantees, failure and recovery, deployment, decisions, risks |
 | [`fault-tolerance.md`](architecture/fault-tolerance.md) | each failure and how each part recovers from it |
 | [`snapshot.md`](architecture/snapshot.md) | application snapshots, and cluster snapshots under a `<snapshots>` policy |
 | [`upgrades.md`](architecture/upgrades.md) | the versioning policy that holds today; §6 says which parts of the proposed upgrade model are built |
@@ -64,6 +66,7 @@ presents the measurements of 11 and 13 November.
 
 | document | contents |
 | --- | --- |
+| [`implementation-guide.md`](development/implementation-guide.md) | learning the code base: the classes, a message through the source, tests, making a change, exercises |
 | [`building.md`](development/building.md) | each language's build, the unit, integration and system tests, the examples |
 | [`releasing.md`](development/releasing.md) | cutting a release |
 
@@ -75,6 +78,7 @@ presents the measurements of 11 and 13 November.
 | [`plans/disk-load-plan.md`](records/plans/disk-load-plan.md) | step 2a done (queues derived from the log), 3 and 4 in, 2b retired, 5 not implemented |
 | [`plans/queue-off-duty-cycle-plan.md`](records/plans/queue-off-duty-cycle-plan.md) | steps 1–5 implemented |
 | [`plans/snapshot-offload.md`](records/plans/snapshot-offload.md) | proposed; nothing implemented |
+| [`plans/client-host-warm-up.md`](records/plans/client-host-warm-up.md) | 2026-12-23: proposed; nothing implemented |
 | [`plans/upgrade-model.md`](records/plans/upgrade-model.md) | proposed: specified snapshot records, upcasters, an enforced rollout order, moving consumers to a new source, adding groups; `architecture/upgrades.md` §6 tracks what is built |
 | [`reviews/enterprise-review.md`](records/reviews/enterprise-review.md) | 2026-11-15, v0.18.0; issues 4 and 6 answered by the queue-off-duty-cycle plan |
 | [`reviews/service-review.md`](records/reviews/service-review.md) | 2026-11-13, v0.18.0; every finding fixed or settled |

@@ -400,7 +400,7 @@ class ClusterSnapshotTest {
 
     @Test
     @InterruptAfter(180)
-    void aGatewayWithNoSnapshotFileOnAMemberRestartedAtACutFailsFromItsDoWork() throws Exception {
+    void aGatewayWithNoSnapshotFileOnAMemberRestartedAtACutIsFencedWithHistoryMissing() throws Exception {
         gatewayRow = true;
         start("200", 1);
         final int member = (cluster.awaitLeader() + 1) % InProcessCluster.MEMBERS;
@@ -414,8 +414,8 @@ class ClusterSnapshotTest {
 
         // Its walk from the queue's start opens on the cut's marker, not on groupSeqNo 1.
         try (GatewayInstance gateway = new GatewayInstance(member)) {
-            final RuntimeException failure = gateway.awaitFailure();
-            assertTrue(failure.getMessage().contains("expected 1"), failure.getMessage());
+            final String fence = gateway.awaitFence();
+            assertTrue(fence.startsWith(ClusterError.HISTORY_MISSING.name()) && fence.contains("expected 1"), fence);
             assertFalse(gateway.caughtUp.get(), "it caught up on a queue it does not hold from its start");
         }
         assertFalse(cluster.fatal(), "a member raised a fatal");
@@ -884,8 +884,8 @@ class ClusterSnapshotTest {
 
         // The host's Replayer resolves the gateway's queue and replays it, which opens on the cut's marker.
         try (GatewayInstance gateway = new GatewayInstance(InProcessCluster.GATEWAY_HOST)) {
-            final RuntimeException failure = gateway.awaitFailure();
-            assertTrue(failure.getMessage().contains("expected 1"), failure.getMessage());
+            final String fence = gateway.awaitFence();
+            assertTrue(fence.startsWith(ClusterError.HISTORY_MISSING.name()) && fence.contains("expected 1"), fence);
         }
         assertFalse(cluster.fatal(), "a member or the host raised a fatal");
     }
@@ -902,7 +902,8 @@ class ClusterSnapshotTest {
         private final AtomicBoolean running = new AtomicBoolean(true);
         private final Thread duty;
         private final AtomicBoolean caughtUp = new AtomicBoolean();
-        private final AtomicReference<RuntimeException> failure = new AtomicReference<>();
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final AtomicReference<String> fence = new AtomicReference<>();
         private final AtomicInteger restored = new AtomicInteger();
 
         GatewayInstance(final int member) {
@@ -925,7 +926,7 @@ class ClusterSnapshotTest {
                             Tests.sleep(1);
                         }
                     }
-                } catch (final RuntimeException ex) {
+                } catch (final Throwable ex) {
                     failure.set(ex);
                 }
             }, "gateway-instance");
@@ -933,20 +934,22 @@ class ClusterSnapshotTest {
         }
 
         void awaitCaughtUp() {
-            for (int i = 0; i < 600 && !caughtUp.get() && failure.get() == null; i++) {
+            for (int i = 0; i < 600 && !caughtUp.get() && failure.get() == null && fence.get() == null; i++) {
                 Tests.sleep(50);
             }
             assertNull(failure.get(), "doWork threw");
+            assertNull(fence.get(), "the gateway fenced");
             assertTrue(caughtUp.get(), "the gateway did not catch up in 30 s");
         }
 
-        /** What {@code doWork} threw, which stopped this instance. */
-        RuntimeException awaitFailure() {
-            for (int i = 0; i < 600 && failure.get() == null; i++) {
+        /** The fence that stopped this instance, its error first. */
+        String awaitFence() {
+            for (int i = 0; i < 600 && fence.get() == null && failure.get() == null; i++) {
                 Tests.sleep(50);
             }
-            assertTrue(failure.get() != null, "doWork threw nothing in 30 s");
-            return failure.get();
+            assertNull(failure.get(), "doWork threw");
+            assertTrue(fence.get() != null, "no fence in 30 s");
+            return fence.get();
         }
 
         @Override
@@ -993,8 +996,8 @@ class ClusterSnapshotTest {
         }
 
         @Override
-        public void onFenced(final ClusterError fence, final String detail) {
-            throw new AssertionError("gateway fenced: " + fence + " " + detail);
+        public void onFenced(final ClusterError error, final String detail) {
+            fence.set(error + ": " + detail);
         }
 
         @Override

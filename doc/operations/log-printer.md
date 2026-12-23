@@ -13,12 +13,6 @@ on a running cluster: a recording still being written is printed up to its curre
 ./seqeron-service/src/main/scripts/sbe-log-printer.sh "${TMPDIR:-/tmp}/seqeron-seq/archive-0" --queue 1 --oneline
 ```
 
-Gradle runs it too, taking the same options as `-P` properties:
-
-```bash
-./gradlew sbeLogPrinter -PlogDir="${TMPDIR:-/tmp}/seqeron-seq/archive-0" -Pstream=2001 -Poneline
-```
-
 ## Schemas
 
 Four schemas ship inside the jar, and all four are loaded by default. Each frame is decoded against the
@@ -52,14 +46,12 @@ is what an entry added by a later Aeron version looks like.
 ## Selecting a recording
 
 An archive directory holds several recordings, and by default the printer prints them all. Stream 100 is
-the Raft log, and stream 2000 + `groupId` is that group's queue. Each recording on a queue's stream is
-one generation of it: a member that restarts replays its whole log onto a new recording of each queue,
-which starts again at `groupSeqNo` 1, so every earlier generation is a prefix of the newest.
+the Raft log, which only a member records. Stream 2000 + `groupId` is that group's queue, which only a gateway host
+records. Each start of a host records its queues anew, so its archive can hold several recordings of one queue.
 
-`--stream 2001` prints only the newest recording on group 1's queue: one complete copy of that queue,
-with nothing repeated. No queue holds the whole log; the Raft log does. The selector is a stream rather than a recording id because recording
-ids change across restarts. Without `--stream` the older generations are printed as well. The printer
-exits non-zero when the stream names no recording.
+`--stream 2001` prints only the newest recording on group 1's queue. No queue holds the whole log; the Raft log does.
+The selector is a stream rather than a recording id because recording ids change across restarts. Without `--stream`
+the older recordings are printed as well. The printer exits non-zero when the stream names no recording.
 
 `--queue 1` prints group 1's queue wherever the archive holds it. A gateway host's archive records it, and the
 newest recording prints as `--stream 2001` prints it. A member's records no queue, so the printer derives the queue
@@ -105,8 +97,6 @@ decoder that holds their schema ([`seqeron-protocol-spec.md`](../architecture/se
   lengths, so the decoder that holds the schema delimits it.
 - **It reads the Raft log too.** With `--stream 100` it exports the same payloads as they arrived on
   ingress.
-- **Not through Gradle.** Gradle re-encodes a child process's standard output, which corrupts the bytes.
-  Use the script or the jar.
 
 ## Payloads it cannot decode
 

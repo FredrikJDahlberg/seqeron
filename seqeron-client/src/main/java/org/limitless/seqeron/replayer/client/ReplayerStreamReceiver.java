@@ -233,16 +233,16 @@ public final class ReplayerStreamReceiver implements AutoCloseable {
      * the queue — {@link ReplayerRecovery}'s contiguity check, not the poll routing, decides what a queue frame is
      * worth mid-walk.
      * @return fragments consumed and snapshot records restored
-     * @throws IllegalStateException once this node's recording does not hold what recovery asked of it
+     * @throws IllegalStateException on the poll after {@link #fault()} was set
      */
     public int poll() {
+        if (recovery.fault() != null) {
+            throw new IllegalStateException("[ReplayerStreamReceiver] " + recovery.fault());
+        }
+
         int work = 0;
         if (controlSubscription != null) {
             work += controlSubscription.poll(controlFragmentHandler, FRAGMENT_LIMIT);
-        }
-
-        if (recovery.fault() != null) {
-            throw new IllegalStateException("[ReplayerStreamReceiver] " + recovery.fault());
         }
 
         // An image that goes away is an eviction; a queue not yet activated has never had one.
@@ -287,6 +287,19 @@ public final class ReplayerStreamReceiver implements AutoCloseable {
      */
     public boolean isCaughtUp() {
         return recovery.isCaughtUp();
+    }
+
+    /**
+     * Why this node's recording does not hold what recovery asked of it, or null. Latched: recovery has stopped, and the
+     * next {@link #poll} raises it.
+     */
+    public String fault() {
+        return recovery.fault();
+    }
+
+    /** Whether the replayed history has a hole after the last frame dispatched, which a retry has not closed yet. */
+    public boolean hasHistoryHole() {
+        return recovery.hasHistoryHole();
     }
 
     /** Whether this node's queue does not start at {@code groupSeqNo} 1, which the next {@link #poll} raises. */

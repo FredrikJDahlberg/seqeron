@@ -271,11 +271,8 @@ An AMI keeps its snapshot, which is billed by the GB-month on the blocks in use 
 image, at $0.05 per GB); `deregister-image` and
 `delete-snapshot` remove both when the tests are finished.
 
-The image in use, in us-east-1: `ami-00b255e6f656f7ab4` (`seqeron-bench-20261108-2`), built from commit a5e29e3c with the
-writeback sysctls of `ec2-tests.md` §4. Two older images remain: `ami-01d47887f2c8496bb` (`seqeron-bench-20261108`, commit
-07affaf2) carries benches whose marker index wraps past 16.7 million markers, and `ami-0fb1c1745ad4284e1`
-(`seqeron-bench-20261107`) predates the gate-edge tooling and the sysctls. Deregister them, and their snapshots, when they are
-no longer wanted.
+The image in use, in us-east-1: `ami-03aec9c5b9db345e2` (`seqeron-bench-20261223`), built from tag `v0.20.0` with the
+benchmark commits a54e07a8 and 80bc8ca6, and the settings of `ec2-tests.md` §4. The three November images are deleted.
 
 ## 8. Launching a session
 

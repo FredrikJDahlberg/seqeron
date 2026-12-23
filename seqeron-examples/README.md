@@ -127,8 +127,8 @@ with `SNAPSHOT_UNRESTORABLE`.
   over at 0.
 
 The application takes part in rounds only if its topology row says `snapshot="true"` and a `<snapshots>`
-element enables them, so `topology.xml` lists `SnapshotApp` under `<applications>` (`sourceId` 14 in Java,
-15 in C++) and starts a round every 10 s. The C# twin's row, `sourceId` 19, is in `topology-csharp.xml`, which has
+element enables them, so `topology.xml` lists `SnapshotApp` under `<applications>` (`sourceId` 14)
+and starts a round every 10 s. The C# twin's row, `sourceId` 19, is in `topology-csharp.xml`, which has
 no policy. Each replica's snapshot directory must survive its restarts and
 belong to it alone.
 

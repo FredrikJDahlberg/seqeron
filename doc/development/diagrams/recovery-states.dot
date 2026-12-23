@@ -1,0 +1,14 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph recovery_states {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.7; ranksep=0.6;
+  st [label="start()", shape=oval, fillcolor="#FFFFFF"];
+  cc [label="checkingCut\nreplay from the file's cutPosition"]; rs [label="restoring\nrecords into SnapshotListener.onRestore,\n1024 a duty cycle"];
+  w [label="walk\nrequestReplay(FROM_START)"]; r [label="resume\nrequestResume(): from the last dispatched frame,\nwhose clusterSeqNo is the anchor"];
+  l [label="isCaughtUp()\nfollowing the queue", fillcolor="#DFF1DF", color="#4B7B4B", penwidth=2]; f [label="fault() or restoreFailure()\nlatched; raised from the duty cycle", fillcolor="#F8DCDC", color="#A04545"];
+  st -> cc [label="  chooseBelow: a snapshot file"]; st -> w [label="  none"]; cc -> rs [label="  cut found"]; cc -> cc [label="  not here:\n  older file"]; cc -> w [label="  no older file"];
+  rs -> r [label="  completeRestore"]; w -> l [label="  reachedTip or\n  contiguous live frame"]; r -> l [label="  the same"]; l -> r [label="  groupSeqNo gap"];
+  w -> f [label="  first groupSeqNo\n  is not 1"]; r -> f [label="  anchor differs"]; rs -> f [label="  unreadable format"];
+}

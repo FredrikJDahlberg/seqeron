@@ -80,9 +80,9 @@ them after a schema change, and `checkCSharpSbeCurrent` fails CI until they are.
 ## Unit tests
 
 ```bash
-cmake --build cmake-build-debug --target run_tests   # C++: 376 cases
-./gradlew test                                       # Java: 677 cases
-dotnet test --project seqeron-client/src/test/csharp/Seqeron.Client.Tests.csproj   # C#: 333 cases
+cmake --build cmake-build-debug --target run_tests   # C++
+./gradlew test                                       # Java
+dotnet test --project seqeron-client/src/test/csharp/Seqeron.Client.Tests.csproj   # C#
 ```
 
 `run_tests` is `ctest --output-on-failure` with the build dependency wired up; plain `ctest` works

@@ -33,9 +33,8 @@ import org.limitless.seqeron.util.Logger;
  * <p>These deliberately touch no Aeron runtime — no media driver, no cluster, no Aeron mocks. {@link
  * Sequencer} is a pure function of its inputs, so the whole state machine is exercised by calling it
  * and decoding the frames it writes, which is what makes these tests fast and stable enough to run
- * on every build. Everything Aeron-dependent ({@link SequencerService}'s queue publication, archive
- * recording, timer scheduling) stays covered by the end-to-end scripts under
- * {@code seqeron-service/src/test/scripts}.
+ * on every build. Everything Aeron-dependent ({@link SequencerService}'s timer scheduling and cluster
+ * snapshots, the queues' publication, the archive) is covered by the integration and system tests.
  *
  * <p>The invariants under test are the ones a replicated state machine cannot be allowed to break:
  * the same log produces byte-identical output on every node, {@code clusterSeqNo} is gap-free across

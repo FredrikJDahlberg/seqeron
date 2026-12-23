@@ -1,0 +1,18 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph failover {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.5;
+  a [label="Message placed in term T,\npending in the producer", fillcolor="#DFF1DF", color="#4B7B4B"];
+  b [label="Leader lost, new term T+1:\nLeadershipChanged is sequenced on every queue"];
+  h [label="Producer holds: places nothing new", fillcolor="#DFF1DF", color="#4B7B4B"];
+  d [label="Was the message on\nthe queue before\nLeadershipChanged?", shape=diamond, style=filled, fillcolor="#FFFFFF", margin="0.06,0.06"];
+  c [label="Sequenced: stop tracking it", fillcolor="#DFF1DF", color="#4B7B4B"];
+  k [label="Which kind\nof producer?", shape=diamond, style=filled, fillcolor="#FFFFFF", margin="0.06,0.06"];
+  g [label="Gateway\nresends it, oldest first,\nbefore anything new", fillcolor="#DFF1DF", color="#4B7B4B"];
+  p [label="Application\ndrops it", fillcolor="#DFF1DF", color="#4B7B4B"];
+  n [label="The new leader's replica binds its session\n(ApplicationStarted), then submits what the\nlog lacks, derived from replicated state", fillcolor="#DFF1DF", color="#4B7B4B"];
+  e [label="On the log once", fillcolor="#FFFFFF"];
+  a -> b -> h -> d; d -> c [label="   yes: committed"]; d -> k [label="   no: never will be"]; k -> g; k -> p -> n; g -> e; n -> e; c -> e;
+}

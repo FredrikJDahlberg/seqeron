@@ -1,0 +1,13 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../architecture.md.
+digraph frame_header {
+  bgcolor="white"; pad=0.2; node [shape=plain, fontname="Helvetica", fontsize=11];
+  t [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="7" COLOR="#44617F">
+   <TR><TD BORDER="0"></TD><TD BORDER="0" COLSPAN="5"><B>20 bytes: written by the producer, copied by the sequencer</B></TD><TD BORDER="0" COLSPAN="3"><B>24 bytes: appended by the sequencer</B></TD><TD BORDER="0"></TD></TR>
+   <TR><TD BORDER="0" ALIGN="RIGHT">offset</TD><TD BORDER="0">0</TD><TD BORDER="0">4</TD><TD BORDER="0">8</TD><TD BORDER="0">16</TD><TD BORDER="0">18</TD><TD BORDER="0">20</TD><TD BORDER="0">28</TD><TD BORDER="0">36</TD><TD BORDER="0">44</TD></TR>
+   <TR><TD BORDER="0" ALIGN="RIGHT">field</TD>
+    <TD BGCOLOR="#DFF1DF">sourceId</TD><TD BGCOLOR="#DFF1DF">connectionId</TD><TD BGCOLOR="#DFF1DF">sessionId *</TD><TD BGCOLOR="#DFF1DF">payloadId or<BR/>systemEventType</TD><TD BGCOLOR="#DFF1DF">groupMask</TD>
+    <TD BGCOLOR="#DCE9F7">clusterSeqNo</TD><TD BGCOLOR="#DCE9F7">timestamp</TD><TD BGCOLOR="#DCE9F7">groupSeqNo</TD><TD BGCOLOR="#EBEBEB">length, then the<BR/>opaque payload</TD></TR>
+   <TR><TD BORDER="0" ALIGN="RIGHT">type</TD><TD BORDER="0">int32</TD><TD BORDER="0">int32</TD><TD BORDER="0">int64</TD><TD BORDER="0">uint16</TD><TD BORDER="0">uint16</TD><TD BORDER="0">int64</TD><TD BORDER="0">int64</TD><TD BORDER="0">int64</TD><TD BORDER="0">uint16 + bytes</TD></TR>
+   <TR><TD BORDER="0" COLSPAN="10" ALIGN="LEFT">* overwritten by the sequencer with the cluster session the message arrived on</TD></TR>
+  </TABLE>>];
+}

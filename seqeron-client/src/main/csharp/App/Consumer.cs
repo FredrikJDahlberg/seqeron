@@ -132,6 +132,10 @@ public sealed class Consumer : IDisposable
             Fence(ClusterError.SnapshottedQueue,
                   "the queue is under a <snapshots> policy; follow it with an Application");
         }
+        else if (_receiver.Fault != null)
+        {
+            Fence(ClusterError.HistoryMissing, _receiver.Fault);
+        }
     }
 
     // Polled rather than taken off the receiver's callback: neither fence may wait on the next frame to land.
@@ -156,8 +160,15 @@ public sealed class Consumer : IDisposable
         long nowMs = Clocks.MonotonicMs();
         if (!_receiver.IsCaughtUp)
         {
-            if (_recoveryStall.OnNotCaughtUp(nowMs, _receiver.LastClusterSeqNo))
+            bool historyHole = _receiver.HasHistoryHole;
+            if (_recoveryStall.OnNotCaughtUp(nowMs, _receiver.LastClusterSeqNo, historyHole))
             {
+                if (historyHole)
+                {
+                    Fence(ClusterError.HistoryMissing,
+                          RecoveryStallFence.HoleDetail(_receiver.LastClusterSeqNo, _recoveryStallTimeoutMs));
+                    return;
+                }
                 Fence(ClusterError.RecoveryStalled, "recovery has dispatched nothing for >" + _recoveryStallTimeoutMs +
                       "ms (clusterSeqNo stuck at " + _receiver.LastClusterSeqNo + ")");
             }

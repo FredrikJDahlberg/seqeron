@@ -40,5 +40,11 @@ public enum ClusterError
 
     /// <summary>A <see cref="Consumer"/>'s queue is under a <c>&lt;snapshots&gt;</c> policy, which only a client that
     /// writes and restores snapshots can follow: an <see cref="Application"/> with a snapshot listener.</summary>
-    SnapshottedQueue
+    SnapshottedQueue,
+
+    /// <summary>This node's history does not hold what this instance needs: its queue starts after <c>groupSeqNo</c> 1
+    /// and no snapshot this instance has reaches it, the Replayer refused to resume where this instance stands, or the
+    /// replayed history has a hole that did not close within the recovery-stall timeout. A restart repeats the first
+    /// until a peer's snapshot file is copied in.</summary>
+    HistoryMissing
 }

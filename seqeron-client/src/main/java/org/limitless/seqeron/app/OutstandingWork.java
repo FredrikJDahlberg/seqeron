@@ -14,9 +14,10 @@ import java.util.function.Supplier;
  *       {@link #onReplyNotEmitted}. Only the leader dispatches.</li>
  * </ul>
  *
- * <p>Emission is at-least-once: a reply lost in an election is dispatched again by the next leader. The key is the
- * request's {@code clusterSeqNo}; make the reply a pure function of the request, so a re-emission is identical to the
- * one it may duplicate and consumers can drop it.
+ * <p>A reply lost in an election is dispatched again by the next leader. The tracker alone is at-least-once: it cannot
+ * tell a lost reply from one still in flight. Dispatched only while an {@link Application}'s gate is open, no reply is
+ * sequenced twice, since the gate opens only behind everything the application's earlier sessions had sequenced (A-10).
+ * The key is the request's {@code clusterSeqNo}.
  *
  * <p>Dispatch runs in request order, which is {@code clusterSeqNo} order, so emission order is the same on every
  * replica. Each slot's work is made once by the factory and reused, so a warm tracker allocates nothing per request;

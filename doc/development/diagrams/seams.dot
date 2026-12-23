@@ -1,0 +1,19 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph seams {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=LR; nodesep=0.22; ranksep=1.1;
+  edge [arrowsize=0.7];
+  subgraph cluster_a { label="Adapters: threads, Aeron, files. Covered by the integration and system tests"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    a1 [label="SequencerService", fillcolor="#EBEBEB", color="#777777"]; a2 [label="LogDeriver"]; a3 [label="QueueAgent", fillcolor="#EBEBEB", color="#777777"]; a4 [label="AeronReplayer,\nDerivingReplayer", fillcolor="#EBEBEB", color="#777777"];
+    a5 [label="AeronLogRelay", fillcolor="#EBEBEB", color="#777777"]; a6 [label="ReplayerStreamReceiver", fillcolor="#EBEBEB", color="#777777"]; a7 [label="ClusterStreamSender", fillcolor="#EBEBEB", color="#777777"]; a8 [label="Gateway, Session", fillcolor="#EBEBEB", color="#777777"];
+  }
+  subgraph cluster_p { label="Decisions: no Aeron runtime. Covered by the unit tests"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    p1 [label="Sequencer"]; p1b [label="HeartbeatTimer"]; p3 [label="QueueEmitter"]; p4 [label="ReplayerService"];
+    p5 [label="LogRelay"]; p6 [label="ReplayerRecovery", fillcolor="#DFF1DF", color="#4B7B4B"]; p7 [label="IngressPublisher,\nIngressStallPolicy", fillcolor="#DFF1DF", color="#4B7B4B"]; p8 [label="GatewayLifecycle,\nLeaderGate, fences", fillcolor="#DFF1DF", color="#4B7B4B"];
+  }
+  a1 -> p1 [label="  calls; FrameSink back"]; a1 -> p1b [label="  HeartbeatTimer.Actions"]; a2 -> p1 [label="  calls; FrameSink back"];
+  a3 -> a2 [label="drives", constraint=false]; a3 -> p3 [label="  QueueEmitter.Queues"]; a4 -> p4 [label="  implement Replayer", dir=back];
+  a5 -> p5; a6 -> p6 [label="  ReplayerRecoveryActions"]; a7 -> p7 [label="  implements IngressSender", dir=back]; a8 -> p8 [label="  GatewayLifecycle.Actions"];
+}

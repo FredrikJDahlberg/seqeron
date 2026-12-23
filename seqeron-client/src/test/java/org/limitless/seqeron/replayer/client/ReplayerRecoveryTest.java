@@ -898,13 +898,16 @@ class ReplayerRecoveryTest {
 
         assertFalse(receiver.isCaughtUp(), "frames 2..6 were never dispatched");
         assertTrue(receiver.isAwaitingReplay(), "the hole is resumed, not left");
+        assertTrue(receiver.hasHistoryHole(), "it stands until a replay closes it");
         final int sends = actions.requestsSent;
         advancePastTimers(); // the resend timer sends it, at its pace: a hole every replay repeats is not a hot loop
         assertEquals(sends + 1, actions.requestsSent);
 
         answerReplaying(8, 500);
         deliverReplay(1); // anchored on the last dispatched frame
+        assertTrue(receiver.hasHistoryHole(), "the anchor is not progress");
         deliverReplay(2);
+        assertFalse(receiver.hasHistoryHole());
         deliverReplay(3);
         completeReplay();
 

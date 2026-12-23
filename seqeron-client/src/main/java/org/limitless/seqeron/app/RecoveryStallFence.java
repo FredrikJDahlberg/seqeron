@@ -8,8 +8,8 @@ package org.limitless.seqeron.app;
  *
  * <p><b>Progress, not elapsed recovery.</b> A converging re-walk always advances the {@code clusterSeqNo}
  * it has dispatched and a non-converging one never does, so timing elapsed recovery would fence the very
- * path a recovery takes. It never arms before the first catch-up: a cold start replays the whole log (no
- * snapshots) and has no useful time bound.
+ * path a recovery takes. Before the first catch-up it is armed only by a hole in the replayed history: a cold start
+ * may otherwise wait or replay for a time with no useful bound, but none of that closes a hole.
  *
  * <p>A fence, where {@code ReplayerRecovery.checkRecoveryProgress} is the alarm on the same predicate; set this
  * deadline longer. The C++ twin is {@code app/RecoveryStallFence.hpp}; keep the two in step.
@@ -46,11 +46,13 @@ final class RecoveryStallFence {
      * advanced, only re-anchors the clock — the deadline is always measured from the last sign of progress.
      * @param nowMs         monotonic clock reading
      * @param clusterSeqNo  the highest clusterSeqNo dispatched so far
+     * @param historyHole   whether the replayed history has a hole after that frame
      * @return true once recovery has dispatched nothing for at least the deadline, on an instance that has
-     *         been caught up before; always false for a cold start
+     *         been caught up before or stands before a hole; always false for any other cold start
      */
-    public boolean onNotCaughtUp(final long nowMs, final long clusterSeqNo) {
-        if (!everCaughtUp) {
+    public boolean onNotCaughtUp(final long nowMs, final long clusterSeqNo, final boolean historyHole) {
+        if (!everCaughtUp && !historyHole) {
+            recoveryStartMs = 0;
             return false;
         }
         if (recoveryStartMs == 0 || clusterSeqNo != lastClusterSeqNo) {
@@ -59,5 +61,11 @@ final class RecoveryStallFence {
             return false;
         }
         return (nowMs - recoveryStartMs) >= deadlineMs;
+    }
+
+    /** The fence's detail for a hole that outlasted the deadline. */
+    static String holeDetail(final long clusterSeqNo, final long deadlineMs) {
+        return "the replayed history has a hole after clusterSeqNo=" + clusterSeqNo + " that no replay closed for >" +
+            deadlineMs + "ms";
     }
 }

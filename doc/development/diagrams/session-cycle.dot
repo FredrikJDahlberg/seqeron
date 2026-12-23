@@ -1,0 +1,14 @@
+// Rendered to the .svg beside it: see "Diagrams" in ../implementation-guide.md.
+digraph session_cycle {
+  bgcolor="white"; fontname="Helvetica"; fontsize=12; pad=0.2; nodesep=0.35; ranksep=0.5;
+  node [fontname="Helvetica", fontsize=11, shape=box, style="filled,rounded", fillcolor="#DCE9F7", color="#44617F", margin="0.14,0.08"];
+  edge [fontname="Helvetica", fontsize=10, color="#444444", fontcolor="#222222", arrowsize=0.7];
+  rankdir=TB; nodesep=0.4; ranksep=0.36;
+  subgraph cluster_s { label="Session.doWork"; style="rounded"; color="#8899AA"; fontsize=12; labeljust=l;
+    a [label="receiver.poll\ncontrol, replay, timers, queue: your onSequenced runs here", fillcolor="#DFF1DF", color="#4B7B4B"]; b [label="checkCaughtUp\nfirst time: resolve the group names", fillcolor="#DFF1DF", color="#4B7B4B"];
+    c [label="checkFences\nsession, faulted tracker, restore, stalls", fillcolor="#DFF1DF", color="#4B7B4B"]; d [label="sender.pollEgress\nlearns of NewLeader", fillcolor="#DFF1DF", color="#4B7B4B"]; e [label="sender.keepAlive\nat most every 200 ms", fillcolor="#DFF1DF", color="#4B7B4B"]; }
+  f1 [label="pending.dropMissing\nApplication"]; f2 [label="pending.resendMissing\nGateway"];
+  g1 [label="send ApplicationStarted if due\nLeaderGate.update\nonLeadershipChanged(leading)"]; g2 [label="GatewayConnections.drain\nGatewayLifecycle.advance\nonActivated"];
+  h [label="SnapshotTaker.signal, then submit"]; x [label="fence: close the sender,\nonFenced, once", fillcolor="#F8DCDC", color="#A04545"];
+  a -> b -> c -> d -> e; e -> f1; e -> f2; f1 -> g1 -> h; f2 -> g2 -> h; c -> x [label="  tripped"];
+}

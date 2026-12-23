@@ -387,9 +387,10 @@ public final class Sequencer implements SequencerSnapshot {
 
     /**
      * Re-stamps one ingress frame of either family as its sequenced counterpart, copying its payload through
-     * verbatim, then publishes whatever it triggered: the {@code GatewayActive}s it designates, then the
-     * {@code SnapshotStarted} it requests. Validates against §9.2 in §9.2's order — each condition
-     * establishes what the next may read — and changes no state until every condition has passed (<b>S-5</b>).
+     * verbatim, then publishes the {@code GatewayActive}s it designates. A {@code SnapshotRequested} only makes a
+     * round due; {@link #takeSnapshot} publishes its {@code SnapshotStarted}. Validates against §9.2 in §9.2's order —
+     * each condition establishes what the next may read — and changes no state until every condition has passed
+     * (<b>S-5</b>).
      *
      * @param buffer    holding the ingress message
      * @param offset    of the ingress message's outer {@code MessageHeader}

@@ -432,21 +432,22 @@ a replay of its whole log.
   keep a dead gateway's session open.
 - **Every consumer of a member's queue must be able to restart from a snapshot file.** A restarted member's queue starts
   at a cut, so a process that can only walk the queue from `groupSeqNo` 1, a bare `ReplayerStreamReceiver` such as
-  `ClusterProbe follow`, is fenced with `FirstFrameNotOne`. Only an `Application` or `Gateway` with a
+  `ClusterProbe follow`, stops with `FirstFrameNotOne`. Only an `Application` or `Gateway` with a
   `SnapshotListener`, a stateless one writing no records included, and a row in the topology, writes the file.
 - **`replayer.snapshotJoinMs`** (default 5000) is how long after a cut an application has to join its round. One that
-  joins later is not waited for, and the cut is restart-safe without it: its restart is then fenced until a peer's file
-  is copied in. Keep it above the longest time an application takes to serialize.
+  joins later is not waited for, and the cut is restart-safe without it: its restart then stops with
+  `FirstFrameNotOne` until a peer's file is copied in ([below](#an-instance-whose-history-is-gone)). Keep it
+  above the longest time an application takes to serialize.
 - **A gateway host purges its queue recordings too**, below the newest cut that every instance on the host that joined
   the round has confirmed ([`snapshot.md`](../architecture/snapshot.md) §10.6). Its join window is `replayer.snapshotJoinMs` on the
   host's own JVM, default 10000, above a member's because a host's purge cannot be undone. An instance that is down or
-  late at a round and restarts after the host has purged past its file is fenced until a peer's file is copied in, so
-  this window is the operator's fence-risk knob. A host with no `<snapshots>` policy sees no markers and purges nothing.
+  late at a round and restarts after the host has purged past its file stops the same way until a peer's file is copied
+  in, so this window is the operator's knob for that risk. A host with no `<snapshots>` policy sees no markers and purges nothing.
 - **A gateway host's relay holds its member's log trim back** while it is connected, however far behind it is: the
   archive refuses to purge log a replay is reading. A relay that was disconnected from every member while they trimmed
   their logs past the next entry it needs has nothing left to relay: it stops with a fatal naming the position, and the
-  host's process exits. Its restart derives from a member's announced start into new recordings, which fences only an
-  instance on the host whose newest snapshot file is below that start.
+  host's process exits. Its restart derives from a member's announced start into new recordings, which stops only an
+  instance on the host whose newest snapshot file is below that start (`FirstFrameNotOne`).
 - **A member's archive may log `recording segment file not created`**, with `response publication is closed` on the
   relay's control session (stream 122), when a relay starts its replay of that member's log while the member trims it.
   The archive checks a replay's start before it registers the replay, and a purge in between deletes the segment the
@@ -461,8 +462,7 @@ a replay of its whole log.
   member that has not marked its newest snapshot safe starts from the one before, so a missing mark costs replay and
   nothing else.
 - **`LogVersion`** is the major of Aeron's `appVersion` on the consensus module and the service. A node started on a
-  log of another major stops with "incompatible version"; a log written before there was a version is accepted until
-  the major is raised.
+  log of another major stops with "incompatible version"; so does one on a log written before there was a version.
 
 ## A queue that is skipped
 
@@ -535,34 +535,101 @@ this build cannot apply, and each restart replays to it and exits again:
   in `Sequencer`, spec V-3 exempts the fix from a `LOG_VERSION` raise. A fix that changes earlier output is a seqeron
   protocol change, deployed on a purged archive.
 
-## A gateway that fences itself
+## A gateway or application that fences itself
 
-A gateway built on the client tier's `Gateway` stops itself when it can no longer trust its view of the log
-([`fault-tolerance.md`](../architecture/fault-tolerance.md) §2.1). The façade reports the reason once, through
+An instance built on the client tier's `Gateway` or `Application` stops itself when it can no longer trust its view of
+the log ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §2.1). A fence is final for the process: nothing
+clears it, and a restart is what brings the instance back. The façade reports the reason once, through
 `onFenced(ClusterError, detail)`, having released its cluster session, and the application normally exits.
-`TestGateway`, `TestApplication` and the examples exit **70**; a production gateway chooses its own code,
-and 70 is this repository's convention for "fenced, restart me". A gateway is not a cluster member, so this is never a quorum question.
+`TestGateway`, `TestApplication` and the examples exit **70**; a production process chooses its own code,
+and 70 is this repository's convention for "fenced, restart me". Neither is a cluster member, so this is never a quorum question.
 
-| `ClusterError` | usual cause |
+| `ClusterError` | usual cause, and what it needs besides a restart |
 |---|---|
-| `CLUSTER_SESSION_LOST` | the cluster closed the session, or no new leader arrived after a failover, on an instance that had announced its activation on it; on any other, no new session opened within 20 s and the attempt then under way failed |
+| `CLUSTER_SESSION_LOST` | the cluster closed the session, or no new leader arrived after a failover, on an instance that had announced its activation on it; on any other, no new session opened within 20 s and the attempt then under way failed. Before the restart, check that one member reads 2 in `seqeron_cluster_node_role` and that the instance's host can reach it |
 | `QUEUE_STALLED` | no `ClusterHeartbeat` on the co-located queue for 20 s, usually because that member's `SequencerServer` terminated (above); they share the queue. A standby instance or a replica not on the leader's member logs `QueueStalled` instead and keeps running |
 | `RECOVERY_STALLED` | recovery delivered nothing for 60 s after the instance had been caught up; see `seqeron_app_recovery_stalled`. A standby or non-leader replica logs `RecoveryStalled` instead and keeps running |
 | `SNAPSHOT_DIVERGED` | the instance's snapshot of a round differs from the one its source sequenced: its state is not the log's (spec §16 A-7). A restart rebuilds the state; an instance that diverges again has broken determinism (A-6) |
-| `SNAPSHOT_UNRESTORABLE` | the instance cannot restore its newest confirmed snapshot: a `formatVersion` or header version its build does not read, or records that stopped matching the file's trailer after they were checked ([`snapshot.md`](../architecture/snapshot.md) §7). A file damaged before the restore gives way to the older one the instance keeps, with a `SnapshotStoreFailed` warning, and fences nothing. The log line `SnapshotRestoreFailed` names the round. A restart repeats it until the build is fixed or the file, `<round>.snapshot` in the instance's snapshot directory, is removed; the instance then restores the older file, or replays from `clusterSeqNo` 1 |
-| `INGRESS_CONFIRM_FAULTED` | an own frame on the queue did not match the oldest pending one, most often because the sequencer rejected one (`seqeron_sequencer_rejected_ingress_total`) |
+| `SNAPSHOT_UNRESTORABLE` | the instance cannot restore its newest confirmed snapshot: a `formatVersion` or header version its build does not read, or records that stopped matching the file's trailer after they were checked ([`snapshot.md`](../architecture/snapshot.md) §7). A file damaged before the restore gives way to the older one the instance keeps, with a `SnapshotStoreFailed` warning, and fences nothing. The log line `SnapshotRestoreFailed` names the round. A restart repeats it until the build is fixed or the file, `<round>.snapshot` in the instance's snapshot directory, is removed; the instance then restores the older file, or replays from `clusterSeqNo` 1, which needs a queue that still starts there ([below](#an-instance-whose-history-is-gone)) |
+| `INGRESS_CONFIRM_FAULTED` | an own frame on the queue did not match the oldest pending one, most often because the sequencer rejected one (`seqeron_sequencer_rejected_ingress_total`). The member's `MalformedIngressMessage` log line gives the reason. Fix what sent the frame, since an instance that sends it again fences again |
+| `GROUP_UNKNOWN` | a group the instance addresses is not in the log's group table (spec §16 A-9). A restart fences again: correct the group's name in the instance's configuration. A later topology load cannot add a group |
+| `CLIENT_PROTOCOL` | a hosted client broke the host protocol; raised by its `ClientProxy`, never by a direct façade. Restart both; if it recurs, the client's build is at fault |
+| `HISTORY_MISSING` | the node's history does not hold what the instance needs. A restart cures it if the instance has a snapshot file that reaches the history, and otherwise repeats it until a peer's file is copied in ([below](#an-instance-whose-history-is-gone)) |
 | `SNAPSHOTTED_QUEUE` | a `Consumer` on a cluster with a `<snapshots>` policy. A restart fences again: move the reader to an `Application` with a `SnapshotListener` |
+
+To recover:
+
+1. Read the `ClusterError` in the instance's log, and do what its row above asks for.
+2. **For `QUEUE_STALLED` and `RECOVERY_STALLED`, check the co-located member first.** A stopped
+   `SequencerServer` or an unavailable Replayer (`seqeron_replayer_ready`) explains both.
+3. Restart the instance. Under a supervisor this is automatic, so alert on repeated restarts: some causes fence again
+   until they are repaired. The instance restores its newest confirmed snapshot file and replays what follows it, or
+   replays the whole log if it keeps no snapshots.
+4. Check that it is back ([below](#checking-that-an-instance-is-back)).
+
+An instance fences only in its log: no metric counts fences.
+
+### While a gateway instance is down
 
 - **The standby takes over by itself**, if one is running. A fenced instance looks to the cluster like a
   process that died, and the sequencer promotes the standby when its session closes
   (`seqeron_sequencer_gateway_promotion_total`). The new instance opens new external connections; nothing
   moves across live.
-- **Restart it** under supervision. Recovery is the usual full-log replay, and the restarted instance
-  returns as a standby, active only when named.
-- **For `QUEUE_STALLED` and `RECOVERY_STALLED`, check the co-located member first.** A stopped
-  `SequencerServer` or an unavailable Replayer (`seqeron_replayer_ready`) explains both.
-- **A gateway publishes two seqeron metrics**: `seqeron_app_recovery_stalled`, as every client does, and
-  `seqeron_gateway_connections`. Its fences appear only in its log.
+- **With no standby running, the gateway is down until an instance starts.** A gateway with a single instance counts
+  one in `seqeron_sequencer_gateway_promotion_failed_total`. For a pair, the sequencer names the two in turn, one
+  every 5 s or so, and `seqeron_sequencer_gateway_promotion_total` keeps climbing. Either way an instance that starts
+  and catches up becomes active, with no command from the operator. With three or more instances only the two of
+  lowest `preferenceRank` are named in turn (spec §7.2), so another one that starts alone needs
+  `clusterctl activate <gatewayId>`.
+- **The restarted instance returns as a standby** if another took over, active only when named. To hand the role back,
+  wait until it has caught up, then run `clusterctl activate <gatewayId>` ([`clusterctl.md`](clusterctl.md#activate)).
+  This closes the other instance's external connections, so do it at a quiet time, or not at all: the instances are
+  equal.
+
+### While an application replica is down
+
+- **Nothing is promoted.** An application has one replica per member, and only the one on the leader's member
+  publishes.
+- **If the leader's replica fenced, the application publishes nothing** until that replica is back or another member
+  becomes leader. The cluster does not see this and elects nobody for it, so treat it as an outage of the application.
+  When a replica leads again, it takes up what was left outstanding on the log
+  ([`fault-tolerance.md`](../architecture/fault-tolerance.md) §4).
+- **If another member's replica fenced, nothing stops.** Restart it before that member leads. On a cluster with a
+  `<snapshots>` policy, restart it soon: a replica that misses rounds may find its history gone
+  ([below](#an-instance-whose-history-is-gone)).
+
+### Checking that an instance is back
+
+- **Its own log is the only direct sign.** `onCaughtUp` reports that the instance follows the live queue; then
+  `onActivated` reports that a gateway serves, and `onLeadershipChanged` that a replica may publish. seqeron logs none
+  of them, so the application should.
+- **`seqeron_app_recovery_stalled` at 0** for its `client` rules out a recovery that is stuck. It does not say that
+  the recovery is finished.
+- **`seqeron_app_snapshot_round`**, for an instance that keeps snapshots, reaches the other instances' round at the
+  next one. That shows it is caught up and that its state agrees with theirs. `clusterctl request-snapshot` starts a
+  round without waiting for the interval.
+- **`seqeron_gateway_connections`** rises on a gateway's active instance as counterparties reconnect, and stays 0 on a
+  standby.
+
+### An instance whose history is gone
+
+A `Gateway` or `Application` with no snapshot file that reaches its node's queue, on a node whose queue starts at a
+cut, cannot rebuild its state. It logs `FirstFrameNotOne` and fences with `HISTORY_MISSING`. Two other cases raise the
+same fence, each with its detail:
+
+- **The Replayer refused to resume where the instance stands**, or the recording does not hold the frame it stood at.
+  A restart begins again from its newest snapshot file.
+- **The replayed history has a hole** that no retry closed within the recovery-stall timeout, 60 s by default. An
+  instance that does not act fences on it too, since it cannot get past the hole. If a restart meets it again, the
+  node's history is at fault: restart the member, or the gateway host's Replayer, and see its log.
+
+With no file that reaches the queue, a restart repeats the fence until one is copied in, so give the supervisor a
+backoff:
+
+1. Stop the instance.
+2. Copy the newest `<round>.snapshot` from the snapshot directory of another instance of the same source into its own.
+   Every instance of a source writes the same bytes ([`snapshot.md`](../architecture/snapshot.md) §4.1).
+3. Start it. If it stops again, the file's cut is below the start of this node's queue too: copy a newer round.
 
 ## The consensus clock
 

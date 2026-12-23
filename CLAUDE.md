@@ -233,7 +233,9 @@ code. A plan is cited by path from the code it changed (`doc/records/plans/disk-
 `doc/` is grouped by reader, and `doc/README.md` is its index and the architect's reading order — add a
 document there when you add one. `architecture/` holds `overview.md` (the design, for architects: what each part
 does and why, the life of a message, the failure model, the limits — keep it in step with the documents it
-summarizes), `fault-tolerance.md`, `snapshot.md` (application snapshots: local files the log confirms),
+summarizes), `architecture.md` (the detailed architecture for readers from finance, with Graphviz diagrams in
+`diagrams/`: render the `.svg` again when a `.dot` changes), `fault-tolerance.md`,
+`snapshot.md` (application snapshots: local files the log confirms),
 `upgrades.md` (seqeron and application versions; the proposed upgrade model is `records/plans/upgrade-model.md`),
 `seqeron-protocol-spec.md` (normative — the frames, the families, the system vocabulary, the topology document, the
 hosted façade protocol in §17) and `versioning-prior-art.md` (background to `upgrades.md`). `clients/` holds
@@ -242,7 +244,8 @@ one changes the API they use) and `client-api.md` (what a client programs agains
 not API — update it when that surface changes). `operations/` holds `running-a-cluster.md`, `clusterctl.md`,
 `ops.md` (runbooks, ports, counters) and `log-printer.md`. `performance/` holds `ec2-results.md`, `ec2-tests.md`
 (the measurements that need separate hosts: their cost, runtime and the multi-host scripts) and `account.md` (the
-AWS account those tests run in). `development/` holds `building.md` and `releasing.md`. `records/` holds what is
+AWS account those tests run in). `development/` holds `implementation-guide.md` (learning the code base),
+`building.md` and `releasing.md`. `records/` holds what is
 dated rather than current: `plans/`, `reviews/`, `hosted-facade.md` (the hosted façades' design record), and
 superseded measurements, named by date, and diagrams. `presentation/` holds the architecture deck, built by
 `build-deck.py` and ending at its Discussion slide; a further topic is a deck of its own, as the dated benchmarks

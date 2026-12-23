@@ -72,8 +72,9 @@ clients see exactly what they would see on a member.
 
 ### The client tier
 
-The client tier is a library in the application's process, in Java, C++ (header-only) and C# (.NET).
-All three speak the same protocol.
+The client tier is a library in the application's process, in Java, C# (.NET) and C++ (header-only). Java and C#
+have the parts below and speak seqeron's protocol directly. C++ has only the façades, as stubs: a Java host process
+on the same node runs the façade for them, over shared memory (spec §17).
 
 - **`ReplayerStreamReceiver`** follows the stream. It asks the Replayer for history, switches to the live
   queue once caught up, detects a gap on the queue and resumes over it, and delivers every message once, in
@@ -260,8 +261,8 @@ shortens an application's restart, not a member's. [`snapshot.md`](snapshot.md) 
   Prometheus ([`ops.md`](../operations/ops.md)). `SbeLogPrinter` decodes any recording, the Raft log included
   ([`log-printer.md`](../operations/log-printer.md)).
 - **Versions.** Every process uses the Aeron, Agrona and SBE versions seqeron was built with, since a
-  mismatch corrupts messages rather than failing a build. The C# client, on Aeron.NET, is one release behind
-  and verified against the cluster on every Aeron upgrade (spec **V-1**).
+  mismatch corrupts messages rather than failing a build. The C# client is the exception: Aeron.NET trails
+  the Aeron the members run, and it is verified against the cluster on every Aeron upgrade (spec **V-1**).
 - **Application upgrades.** An application upgrades without touching the cluster: payloads are opaque to
   it, and each application versions its own (spec **V-2**). Whether the application's producers and
   consumers must move together depends on its encoding; a format with schema evolution, such as SBE's
@@ -290,7 +291,7 @@ shortens an application's restart, not a member's. [`snapshot.md`](snapshot.md) 
 | durability | majority replication, no fsync: a power loss across a majority of hosts can lose committed messages |
 | security | none on the wire: no authentication, no encryption; the network is the access control |
 | upgrades | applications independently of the cluster, compatibility rules unspecified; a seqeron protocol change is whole-deployment and purges history |
-| performance | not measured on production hardware: no latency, throughput or sizing figures |
+| performance | measured on EC2, on an earlier release and Aeron 1.53.2 ([`ec2-results.md`](../performance/ec2-results.md)); the current release is not measured |
 
 ## Further reading
 

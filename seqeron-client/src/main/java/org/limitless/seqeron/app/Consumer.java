@@ -140,6 +140,8 @@ public final class Consumer implements AutoCloseable {
         } else if (snapshotted) {
             fence(ClusterError.SNAPSHOTTED_QUEUE,
                   "the queue is under a <snapshots> policy; follow it with an Application");
+        } else if (receiver.fault() != null) {
+            fence(ClusterError.HISTORY_MISSING, receiver.fault());
         }
     }
 
@@ -160,7 +162,13 @@ public final class Consumer implements AutoCloseable {
     private void checkFences() {
         final long nowMs = Clocks.monotonicMs();
         if (!receiver.isCaughtUp()) {
-            if (recoveryStall.onNotCaughtUp(nowMs, receiver.lastClusterSeqNo())) {
+            final boolean historyHole = receiver.hasHistoryHole();
+            if (recoveryStall.onNotCaughtUp(nowMs, receiver.lastClusterSeqNo(), historyHole)) {
+                if (historyHole) {
+                    fence(ClusterError.HISTORY_MISSING, RecoveryStallFence.holeDetail(receiver.lastClusterSeqNo(),
+                                                                                       recoveryStallTimeoutMs));
+                    return;
+                }
                 fence(ClusterError.RECOVERY_STALLED, "recovery has dispatched nothing for >" + recoveryStallTimeoutMs +
                       "ms (clusterSeqNo stuck at " + receiver.lastClusterSeqNo() + ")");
             }

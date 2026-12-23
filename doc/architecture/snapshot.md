@@ -105,16 +105,22 @@ retired and never reused.
 
 A round is a cut and nothing more. The sequencer starts it and tracks nothing about it afterwards; its
 replicated state, derived from the log alone, is the policy from the latest `SnapshotPolicyRegistered`, the
-last round number, and the timestamp of the last `SnapshotStarted`.
+last round number, the timestamp of the last `SnapshotStarted`, the bytes sequenced since it, and whether a round is
+due.
 
 **Start.** A round starts with a synthesized `SnapshotStarted`, whose `clusterSeqNo` is the round's cut, `R`.
-Rounds are numbered from 1, and start on either of two triggers:
+Rounds are numbered from 1. One of three triggers makes a round due (spec §7.3), once a policy is loaded:
 
-1. **Operator.** A `SnapshotRequested` is sequenced, and `SnapshotStarted` follows at the next
-   `clusterSeqNo`, as a `GatewayActive` follows a `GatewayActivationRequested`.
+1. **Operator.** A `SnapshotRequested` is sequenced.
 2. **Interval.** A `ClusterHeartbeat` whose timestamp is at least `interval` past the last
    `SnapshotStarted` (or past the policy row, before any round). The check runs after gateway promotion
    (spec §7.2).
+3. **Bytes.** A `ClusterHeartbeat` at which the bytes sequenced since the last `SnapshotStarted` have reached the
+   policy's threshold.
+
+`SnapshotStarted` does not directly follow its trigger. The leader asks for the cluster's snapshot action once a round
+is due, no sooner than its session timeout plus one heartbeat interval after the previous round, and the action
+publishes `SnapshotStarted` (§10.8). Other frames may be sequenced in between.
 
 A new round supersedes the previous one: a publisher that has not yet placed the previous round's end
 abandons it (§4).
@@ -483,12 +489,13 @@ What changes for clients:
 - **A file older than the retained history** names a `cutPosition` below the queue's start, which the
   Replayer refuses (spec R-2), and an older file is tried, as for a file from another log.
 - **A walk on a truncated history is fatal.** With no usable file the client walks, and the first frame
-  is not `groupSeqNo` 1 (`FirstFrameNotOne`). The client is fenced until a peer's file is copied into its
-  directory (§4.1), as it is on any history that does not reach the start of the queue.
+  is not `groupSeqNo` 1 (`FirstFrameNotOne`). The client is fenced with `HISTORY_MISSING`
+  until a peer's file is copied into its directory (§4.1), as it is on any history that does not reach the start of
+  the queue.
 - **Every application takes part.** With `<snapshots>` present, the loader requires `snapshot="true"` on
   every row, gateways and applications: a restart discards the queue below the cut. An application whose only
   output leaves the cluster is no exception: it has a row, and its instance that may publish submits the
-  round's `SnapshotEnd`, the one frame it sends. A process with no row has no snapshot, and is fenced once its
+  round's `SnapshotEnd`, the one frame it sends. A process with no row has no snapshot, and stops once its
   node's queue starts at a cut.
 
 What changes on the nodes:
@@ -577,14 +584,14 @@ live feed and heals by replay (§4, §12).
 
 **Restart-safe.** The cluster snapshot is in `recording.log` once the service acks, before any application
 has a file for `R`. A member restarting from it starts its queue at `R` (§10.3), so a co-located application
-whose newest file is older is below the queue's start and fenced (spec R-2, §10.6). A cut is therefore
+whose newest file is older is below the queue's start and stops (spec R-2, §10.6). A cut is therefore
 restarted from only once it is *restart-safe* on that member: every co-located application that joined the
 round has confirmed its file for it, durable under its name (§4.1). A file that is only written is not enough,
 since a restore takes confirmed files alone (§7 step 1).
 
 **Who is expected.** The sources with an instance on the node that join the round: the co-located
 applications, one replica per member by definition, and the gateways running there. A node cannot see an
-instance on another node, so it expects none of them; an instance with no file that reaches the cut is fenced
+instance on another node, so it expects none of them; an instance with no file that reaches the cut stops
 until a peer's file is copied in (§4.1). Only the instances running are expected (below).
 
 **A gateway pair's instances never share a node**, member or host. The two instances of a gateway have one
@@ -627,7 +634,7 @@ position 0 until `trim-log` purges a segment (§10.7). Otherwise the member does
 **A replica that is down.** It joins nothing and is not expected, so the cut is restart-safe without it and
 the member's history is not held for it. The cost falls on the replica. The member's queue now starts at
 the cut, so when the replica returns its newest file is cut below the queue's start, the Replayer refuses
-it (spec R-2), the walk finds a first frame that is not `groupSeqNo` 1, and it is fenced until a peer's file is
+it (spec R-2), the walk finds a first frame that is not `groupSeqNo` 1, and it stops until a peer's file is
 copied in (§4.1, §10.6). That includes a replica that was down only across the round. The peers' replicas ran
 the same state machine and confirmed the round, so a file exists; copying it is the operator's step until the
 fetch of §11 does it.
