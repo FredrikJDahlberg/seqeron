@@ -4,20 +4,29 @@
 
 HOST_CLASS=org.limitless.seqeron.proxy.ClientProxy
 
-# run_mode <mode> <leader> <rate> <count> <payload> — one bench run; prints its result line.
+# run_mode <mode> <leader> <rate> <count> <payload> — one bench run; prints its result line. A mode java, hosted-spin or
+# hosted-backoff may end in @N, the façade's pendingCapacity.
 run_mode() {
-    local mode="$1" id="$2" rate="$3" count="$4" payload="$5" host="${MEMBERS[$2]}" spin arm=hosted output extra=()
+    local mode="$1" id="$2" rate="$3" count="$4" payload="$5" host="${MEMBERS[$2]}" spin arm=hosted output extra=() capacity=0
+    if [[ "${mode}" == *@* ]]; then
+        capacity="${mode#*@}"
+        mode="${mode%@*}"
+    fi
     case "${mode}" in
     direct)
         arm=direct
         extra=(--client-id 12 --payload "${payload}")
+        ;;
+    java)
+        arm=java
+        extra=(--client-id 31 --payload "${payload}" --pending-capacity "${capacity}")
         ;;
     hosted-spin | hosted-backoff)
         spin=false
         [[ "${mode}" == hosted-spin ]] && spin=true
         node "${host}" start --cpus "${MULTIHOST_HOST_CPUS:-}" host "${HOST_CLASS}" \
             -Dproxy.memberId="${id}" -Dproxy.sourceId=16 -Dproxy.clientId=31 \
-            -Dproxy.snapshotDir='{data}/snap' -Dproxy.spin="${spin}"
+            -Dproxy.snapshotDir='{data}/snap' -Dproxy.spin="${spin}" -Dproxy.pendingCapacity="${capacity}"
         extra=(--payload "${payload}")
         node "${host}" wait-log host "host ready" 60 || {
             echo "ERROR: the host on member ${id} not ready after 60 s" >&2

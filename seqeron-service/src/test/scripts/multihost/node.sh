@@ -7,7 +7,7 @@
 #                                                    start a Java main off the uber jar and the test classes
 #   node.sh run   [--cpus L] <name> <class> [-Dk=v…] [-- args…]
 #                                                    the same in the foreground, exiting with it
-#   node.sh bench [--cpus L] <direct|hosted> <arguments…>
+#   node.sh bench [--cpus L] <direct|hosted|java> <arguments…>
 #                                                    run that arm's bench in the foreground: direct is hop_bench
 #                                                    of the tag cpp-direct-client-final, hosted is hosted_hop_bench
 #   node.sh kill <name>                              stop what start, member or gateway-host started as <name>
@@ -192,6 +192,12 @@ bench)
         ;;
     hosted)
         bench=("${HOP_BENCH}" "$@")
+        ;;
+    java)
+        seqeron_require_jar
+        bench=(java "${SEQERON_SERVER_JAVA_OPTS[@]}" "-Xlog:gc:file=${LOG_DIR}/java-bench-gc.log:time,uptime"
+               "-Xlog:jit+compilation=debug:file=${LOG_DIR}/java-bench-jit-%t.log:time"
+               -cp "${SEQERON_JAR}:${TEST_CLASSES}" org.limitless.seqeron.tools.JavaHopBench "$@")
         ;;
     *)
         echo "ERROR: unknown arm ${arm}" >&2
