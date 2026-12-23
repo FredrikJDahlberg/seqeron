@@ -76,7 +76,8 @@ public sealed class IngressPublisher
 
     private Publish Offer(IIngressSender sender, int length)
     {
-        if (length == SystemFrame.Refused)
+        if (length == SystemFrame.Refused ||
+            _tracker != null && length - FrameLayer.MinIngressLength > _tracker.MaxBodyLength)
         {
             return Publish.Refused;
         }

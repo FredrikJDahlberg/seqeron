@@ -8,8 +8,8 @@
 
     Everything expressible per row lives here; what is left for the loader is the checks a row cannot
     make about itself — exactly one rank-0 per sourceId, a sourceId that is none of §5's reserved ids,
-    one snapshot setting and one group per logical gateway, and a participating source behind a
-    snapshots element.
+    one snapshot setting, one group and one maxPayload per logical gateway, and a participating source
+    behind a snapshots element.
 
     XSD 1.0 throughout: the JDK ships Xerces at 1.0, so xs:assert is unavailable.
 -->
@@ -56,6 +56,25 @@
         </xs:restriction>
     </xs:simpleType>
 
+    <!-- A payload's length in bytes: at most MAX_PAYLOAD_LENGTH (T-2). -->
+    <xs:simpleType name="MaxPayload">
+        <xs:restriction base="xs:unsignedShort">
+            <xs:minInclusive value="1"/>
+            <xs:maxInclusive value="8874"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <!-- SBE schema files, relative to the document and separated by spaces. The loader takes a row's limit from
+         their longest message, or from maxPayload if that is larger; a row with neither has MAX_PAYLOAD_LENGTH. -->
+    <xs:simpleType name="SchemaFiles">
+        <xs:restriction>
+            <xs:simpleType>
+                <xs:list itemType="xs:string"/>
+            </xs:simpleType>
+            <xs:minLength value="1"/>
+        </xs:restriction>
+    </xs:simpleType>
+
     <xs:element name="topology">
         <xs:complexType>
             <!-- Document order is publish order: the groups first, which the sequencer refuses everything
@@ -92,6 +111,8 @@
                                     <xs:attribute name="rank"        type="xs:unsignedByte" use="required"/>
                                     <xs:attribute name="group"       type="t:Name"          use="required"/>
                                     <xs:attribute name="snapshot"    type="xs:boolean"      default="false"/>
+                                    <xs:attribute name="maxPayload"  type="t:MaxPayload"/>
+                                    <xs:attribute name="schemas"     type="t:SchemaFiles"/>
                                     <xs:attribute name="description" type="xs:string"/>
                                 </xs:complexType>
                             </xs:element>
@@ -111,6 +132,8 @@
                                     <xs:attribute name="sourceId"    type="t:SourceId"     use="required"/>
                                     <xs:attribute name="group"       type="t:Name"         use="required"/>
                                     <xs:attribute name="snapshot"    type="xs:boolean"     default="false"/>
+                                    <xs:attribute name="maxPayload"  type="t:MaxPayload"/>
+                                    <xs:attribute name="schemas"     type="t:SchemaFiles"/>
                                     <xs:attribute name="description" type="xs:string"/>
                                 </xs:complexType>
                             </xs:element>

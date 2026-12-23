@@ -52,6 +52,16 @@ class QueueResolverTest {
     }
 
     @Test
+    void theLatestRowGivesASourcesLongestPayload() {
+        load.groups(1, "pricing").gatewayRow(5, 9, "GW-A", 1, 512).applicationRow(16, 1, 64).applicationRow(16, 1, 128);
+
+        final QueueResolver resolver = fed(QueueResolver.EVERY_GROUP);
+
+        assertEquals(512, resolver.gatewayMaxPayload("GW-A"));
+        assertEquals(128, resolver.applicationMaxPayload(16));
+    }
+
+    @Test
     void aGatewayHostServesOnlyTheGroupsItRelays() {
         load.groups(1, "pricing", 2, "risk", 3, "audit").gatewayRow(5, 9, "GW-A", 1);
 

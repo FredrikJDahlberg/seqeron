@@ -49,12 +49,12 @@ namespace Org.Limitless.Seqeron.Sequencer.Client;
 /// </summary>
 public sealed class PendingSends : IIngressTracker
 {
-    private const int SlotLength = FrameLayer.MaxIngressLength;
     private const int NoTerm = -1;
     private const long NoSession = -1;
 
     private readonly int _capacity;
-    private readonly UnsafeBuffer _frames;
+    private int _slotLength;
+    private UnsafeBuffer _frames;
     private readonly int[] _lengths;
     private readonly long[] _sessionIds;
     private readonly long[] _termIds;
@@ -79,15 +79,40 @@ public sealed class PendingSends : IIngressTracker
     /// <summary>A tracker holding nothing, for one producer's own sends.</summary>
     /// <param name="capacity">frames that may be pending at once; each holds one
     /// <see cref="FrameLayer.MaxIngressLength"/> copy</param>
-    public PendingSends(int capacity)
+    public PendingSends(int capacity) : this(capacity, FrameLayer.MaxPayloadLength)
+    {
+    }
+
+    /// <summary>The same for frames of at most <paramref name="maxBodyLength"/>.</summary>
+    /// <param name="capacity">frames that may be pending at once</param>
+    /// <param name="maxBodyLength">the longest payload or system event body a frame carries, which sizes each
+    /// copy</param>
+    public PendingSends(int capacity, int maxBodyLength)
     {
         _capacity = capacity;
-        _frames = new UnsafeBuffer(GC.AllocateArray<byte>(capacity * SlotLength, true));
+        SetMaxBodyLength(maxBodyLength);
         _lengths = new int[capacity];
         _sessionIds = new long[capacity];
         _termIds = new long[capacity];
         _lost = new bool[capacity];
     }
+
+    /// <summary>Sizes the copies for frames of at most <paramref name="maxBodyLength"/>; only while nothing is
+    /// pending.</summary>
+    /// <param name="maxBodyLength">the longest payload or system event body a frame carries</param>
+    public void SetMaxBodyLength(int maxBodyLength)
+    {
+        if (_size > 0)
+        {
+            throw new InvalidOperationException($"{_size} frames are pending");
+        }
+        MaxBodyLength = maxBodyLength;
+        _slotLength = BitUtil.Align(FrameLayer.MinIngressLength + maxBodyLength, sizeof(long));
+        _frames = new UnsafeBuffer(GC.AllocateArray<byte>(_capacity * _slotLength, true));
+    }
+
+    /// <summary>The longest payload or system event body a tracked frame may carry; a longer one is refused.</summary>
+    public int MaxBodyLength { get; private set; }
 
     /// <summary>Check before sending: a frame that cannot be tracked must not be sent.</summary>
     public bool IsFull => _size == _capacity;
@@ -105,7 +130,7 @@ public sealed class PendingSends : IIngressTracker
             return;
         }
         int slot = Slot(_size);
-        _frames.PutBytes(slot * SlotLength, frame, 0, length);
+        _frames.PutBytes(slot * _slotLength, frame, 0, length);
         _lengths[slot] = length;
         _sessionIds[slot] = clusterSessionId;
         _termIds[slot] = leadershipTermId;
@@ -160,7 +185,7 @@ public sealed class PendingSends : IIngressTracker
                 DropHead();
                 continue;
             }
-            _resendView.Wrap(_frames, _head * SlotLength, _lengths[_head]);
+            _resendView.Wrap(_frames, _head * _slotLength, _lengths[_head]);
             if (!sender.Send(_resendView, _lengths[_head]))
             {
                 break;
@@ -306,7 +331,7 @@ public sealed class PendingSends : IIngressTracker
 
     private bool IsApplicationStarted(int slot)
     {
-        SbeBuffers.Wrap(_view, _frames, slot * SlotLength, _lengths[slot]);
+        SbeBuffers.Wrap(_view, _frames, slot * _slotLength, _lengths[slot]);
         _messageHeader.Wrap(_view, 0, Frame.MessageHeader.SbeSchemaVersion);
         if (_messageHeader.TemplateId != Frame.UnsequencedSystem.TemplateId)
         {
@@ -319,7 +344,7 @@ public sealed class PendingSends : IIngressTracker
     // The two families' headers share their layout (F-3), so one decoder reads either one's id at offset 16.
     private bool Matches(int slot, SequencedEvent sequencedEvent)
     {
-        int frameBase = slot * SlotLength;
+        int frameBase = slot * _slotLength;
         SbeBuffers.Wrap(_view, _frames, frameBase, _lengths[slot]);
         _messageHeader.Wrap(_view, 0, Frame.MessageHeader.SbeSchemaVersion);
         bool system = _messageHeader.TemplateId == Frame.UnsequencedSystem.TemplateId;
@@ -342,7 +367,7 @@ public sealed class PendingSends : IIngressTracker
         int to = Slot(_size);
         if (to != from)
         {
-            _frames.PutBytes(to * SlotLength, _frames, from * SlotLength, _lengths[from]);
+            _frames.PutBytes(to * _slotLength, _frames, from * _slotLength, _lengths[from]);
             _lengths[to] = _lengths[from];
         }
         _sessionIds[to] = clusterSessionId;
@@ -359,7 +384,7 @@ public sealed class PendingSends : IIngressTracker
         {
             int to = Slot(i);
             int from = Slot(i + 1);
-            _frames.PutBytes(to * SlotLength, _frames, from * SlotLength, _lengths[from]);
+            _frames.PutBytes(to * _slotLength, _frames, from * _slotLength, _lengths[from]);
             _lengths[to] = _lengths[from];
             _sessionIds[to] = _sessionIds[from];
             _termIds[to] = _termIds[from];
@@ -376,7 +401,7 @@ public sealed class PendingSends : IIngressTracker
         {
             int to = Slot(i);
             int from = Slot(i - 1);
-            _frames.PutBytes(to * SlotLength, _frames, from * SlotLength, _lengths[from]);
+            _frames.PutBytes(to * _slotLength, _frames, from * _slotLength, _lengths[from]);
             _lengths[to] = _lengths[from];
             _sessionIds[to] = _sessionIds[from];
             _termIds[to] = _termIds[from];

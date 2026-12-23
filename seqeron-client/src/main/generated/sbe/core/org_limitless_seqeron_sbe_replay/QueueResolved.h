@@ -117,7 +117,7 @@ private:
     }
 
 public:
-    static constexpr std::uint16_t SBE_BLOCK_LENGTH = static_cast<std::uint16_t>(20);
+    static constexpr std::uint16_t SBE_BLOCK_LENGTH = static_cast<std::uint16_t>(22);
     static constexpr std::uint16_t SBE_TEMPLATE_ID = static_cast<std::uint16_t>(10);
     static constexpr std::uint16_t SBE_SCHEMA_ID = static_cast<std::uint16_t>(212);
     static constexpr std::uint16_t SBE_SCHEMA_VERSION = static_cast<std::uint16_t>(0);
@@ -175,7 +175,7 @@ public:
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint16_t sbeBlockLength() SBE_NOEXCEPT
     {
-        return static_cast<std::uint16_t>(20);
+        return static_cast<std::uint16_t>(22);
     }
 
     SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t sbeBlockAndHeaderLength() SBE_NOEXCEPT
@@ -505,16 +505,81 @@ public:
         return *this;
     }
 
+    SBE_NODISCARD static const char *maxPayloadLengthMetaAttribute(const MetaAttribute metaAttribute) SBE_NOEXCEPT
+    {
+        switch (metaAttribute)
+        {
+            case MetaAttribute::PRESENCE: return "required";
+            default: return "";
+        }
+    }
+
+    static SBE_CONSTEXPR std::uint16_t maxPayloadLengthId() SBE_NOEXCEPT
+    {
+        return 20022;
+    }
+
+    SBE_NODISCARD static SBE_CONSTEXPR std::uint64_t maxPayloadLengthSinceVersion() SBE_NOEXCEPT
+    {
+        return 0;
+    }
+
+    SBE_NODISCARD bool maxPayloadLengthInActingVersion() SBE_NOEXCEPT
+    {
+        return true;
+    }
+
+    SBE_NODISCARD static SBE_CONSTEXPR std::size_t maxPayloadLengthEncodingOffset() SBE_NOEXCEPT
+    {
+        return 20;
+    }
+
+    static SBE_CONSTEXPR std::uint16_t maxPayloadLengthNullValue() SBE_NOEXCEPT
+    {
+        return SBE_NULLVALUE_UINT16;
+    }
+
+    static SBE_CONSTEXPR std::uint16_t maxPayloadLengthMinValue() SBE_NOEXCEPT
+    {
+        return static_cast<std::uint16_t>(0);
+    }
+
+    static SBE_CONSTEXPR std::uint16_t maxPayloadLengthMaxValue() SBE_NOEXCEPT
+    {
+        return static_cast<std::uint16_t>(65534);
+    }
+
+    static SBE_CONSTEXPR std::size_t maxPayloadLengthEncodingLength() SBE_NOEXCEPT
+    {
+        return 2;
+    }
+
+    SBE_NODISCARD std::uint16_t maxPayloadLength() const SBE_NOEXCEPT
+    {
+        std::uint16_t val;
+        std::memcpy(&val, m_buffer + m_offset + 20, sizeof(std::uint16_t));
+        return SBE_LITTLE_ENDIAN_ENCODE_16(val);
+    }
+
+    QueueResolved &maxPayloadLength(const std::uint16_t value) SBE_NOEXCEPT
+    {
+        std::uint16_t val = SBE_LITTLE_ENDIAN_ENCODE_16(value);
+        std::memcpy(m_buffer + m_offset + 20, &val, sizeof(std::uint16_t));
+        return *this;
+    }
+
 public:
     QueueResolved &sbeSetAllFields(
         const std::int64_t clientId,
         const std::int64_t requestId,
-        const std::int32_t queueId
+        const std::int32_t queueId,
+        const std::uint16_t maxPayloadLength
     )
     {
         this->clientId(clientId);
         this->requestId(requestId);
         this->queueId(queueId);
+        this->maxPayloadLength(maxPayloadLength);
         return *this;
     }
 
@@ -545,6 +610,10 @@ friend std::basic_ostream<CharT, Traits> & operator << (
     builder << ", ";
     builder << R"("queueId": )";
     builder << +writer.queueId();
+
+    builder << ", ";
+    builder << R"("maxPayloadLength": )";
+    builder << +writer.maxPayloadLength();
 
     builder << '}';
 

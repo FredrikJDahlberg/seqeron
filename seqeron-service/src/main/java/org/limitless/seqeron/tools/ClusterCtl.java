@@ -491,7 +491,8 @@ public final class ClusterCtl {
                     .gatewayName(row.gatewayName())
                     .preferenceRank((short)row.preferenceRank())
                     .snapshot((short)(row.snapshot() ? 1 : 0))
-                    .groupId((short)row.groupId());
+                    .groupId((short)row.groupId())
+                    .maxPayloadLength(row.maxPayloadLength());
                 publish(session, log, SystemFrame.GATEWAY_REGISTERED, payload, encoder.encodedLength());
             }
 
@@ -501,7 +502,8 @@ public final class ClusterCtl {
                 applicationEncoder.applicationSourceId(row.sourceId())
                     .applicationName(row.applicationName())
                     .snapshot((short)(row.snapshot() ? 1 : 0))
-                    .groupId((short)row.groupId());
+                    .groupId((short)row.groupId())
+                    .maxPayloadLength(row.maxPayloadLength());
                 publish(session, log, SystemFrame.APPLICATION_REGISTERED, payload, applicationEncoder.encodedLength());
             }
 

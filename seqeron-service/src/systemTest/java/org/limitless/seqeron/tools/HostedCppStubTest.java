@@ -96,12 +96,26 @@ class HostedCppStubTest {
         check("the gate opened", poll(() -> client.lastLine("now leading") != null));
         check("the stub heard the cluster clock", poll(() -> client.lastLine("cluster time") != null));
         check("the local checks refused a retired payloadId", poll(() -> client.lastLine("REFUSED retired payloadId") != null));
-        check("the local checks refused an oversized payload", poll(() -> client.lastLine("REFUSED oversized payload") != null));
+        check("the local checks refused an oversized payload", poll(() -> client.lastLine("REFUSED oversized payload of 8875 bytes") != null));
         check("2000 markers were offered", poll(() -> number(client, "state: ", PUBLISHED) == 2000));
         check("every one was sequenced exactly once", poll(() -> number(client, "state: ", OWN) == 2000));
         check("none was sequenced out of order or twice", client.lines("OUT OF ORDER").isEmpty());
         check("the host did not fence", host.lines("FENCED").isEmpty());
         System.out.println(client.lastLine("state: "));
+        assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
+    }
+
+    /** The row's maxPayload reaches the stub, which refuses one byte more; a later load's row is the one in force. */
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    void aCppStubTakesItsRowsMaxPayload() {
+        cluster.loadTopology(Path.of(System.getProperty("seqeron.snapshotTopology"))
+                                 .resolveSibling("topology-test-hosted-max-payload.xml"));
+        startHost("proxy.spin=true");
+        startClient("--interval-ms", "1", "--max-markers", "100", "--check-refusals", "1");
+        check("the stub refused 65 bytes", poll(() -> client.lastLine("REFUSED oversized payload of 65 bytes") != null));
+        check("every marker was sequenced", poll(() -> number(client, "state: ", OWN) == 100));
+        check("the host did not fence", host.lines("FENCED").isEmpty());
         assertTrue(failures.isEmpty(), failures.size() + " check(s) failed: " + failures);
     }
 

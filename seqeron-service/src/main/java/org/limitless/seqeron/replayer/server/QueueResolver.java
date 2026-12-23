@@ -27,12 +27,17 @@ public final class QueueResolver {
     /** A member's replayer serves every active group. */
     static final int EVERY_GROUP = (1 << FrameLayer.MAX_GROUPS) - 1;
 
+    /** {@link #applicationMaxPayloads}' missing value, which no uint16 is. */
+    private static final int NO_ROW = -1;
+
     private static final int GROUP_NAME_LENGTH = GroupsRegisteredDecoder.groupNamesLength() / FrameLayer.MAX_GROUPS;
 
     private final int relayedGroups;
     private int activeGroups;
     private final Map<String, Integer> gatewayGroups = new HashMap<>();
     private final Int2IntHashMap applicationGroups = new Int2IntHashMap(UNRESOLVED);
+    private final Map<String, Integer> gatewayMaxPayloads = new HashMap<>();
+    private final Int2IntHashMap applicationMaxPayloads = new Int2IntHashMap(NO_ROW);
 
     private final SequencedFrameDecoder frame = new SequencedFrameDecoder();
     private final GroupsRegisteredDecoder groupsRegistered = new GroupsRegisteredDecoder();
@@ -73,12 +78,16 @@ public final class QueueResolver {
         case SystemFrame.GATEWAY_REGISTERED -> {
             gatewayRegistered.wrap(buffer, body, GatewayRegisteredDecoder.BLOCK_LENGTH,
                                    GatewayRegisteredDecoder.SCHEMA_VERSION);
-            gatewayGroups.put(gatewayRegistered.gatewayName(), (int)gatewayRegistered.groupId());
+            final String gatewayName = gatewayRegistered.gatewayName();
+            gatewayGroups.put(gatewayName, (int)gatewayRegistered.groupId());
+            gatewayMaxPayloads.put(gatewayName, gatewayRegistered.maxPayloadLength());
         }
         default -> {
             applicationRegistered.wrap(buffer, body, ApplicationRegisteredDecoder.BLOCK_LENGTH,
                                        ApplicationRegisteredDecoder.SCHEMA_VERSION);
-            applicationGroups.put(applicationRegistered.applicationSourceId(), (int)applicationRegistered.groupId());
+            final int sourceId = applicationRegistered.applicationSourceId();
+            applicationGroups.put(sourceId, (int)applicationRegistered.groupId());
+            applicationMaxPayloads.put(sourceId, applicationRegistered.maxPayloadLength());
         }
         }
     }
@@ -107,6 +116,16 @@ public final class QueueResolver {
     /** The group of the application its row names, or {@link #UNRESOLVED} if no row names it yet. */
     int applicationGroup(final int sourceId) {
         return applicationGroups.get(sourceId);
+    }
+
+    /** The {@code maxPayloadLength} of the latest row of a gateway instance {@link #gatewayGroup} resolves. */
+    int gatewayMaxPayload(final String gatewayName) {
+        return gatewayMaxPayloads.get(gatewayName);
+    }
+
+    /** The {@code maxPayloadLength} of the latest row of an application {@link #applicationGroup} resolves. */
+    int applicationMaxPayload(final int sourceId) {
+        return applicationMaxPayloads.get(sourceId);
     }
 
     /** The lowest group served (§3.1), or {@link #UNRESOLVED} before the table arrives. */

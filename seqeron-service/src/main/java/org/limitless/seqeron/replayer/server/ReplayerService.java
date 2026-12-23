@@ -577,7 +577,10 @@ public final class ReplayerService {
             logUnresolvedOnce(source, "its group " + groupId + " is not one this node holds a queue for");
             sendPending(clientId, requestId);
         } else {
-            sendQueueResolved(clientId, requestId, groupId);
+            final int maxPayloadLength = namesGateway ? resolver.gatewayMaxPayload(gatewayName)
+                : namesApplication                    ? resolver.applicationMaxPayload(sourceId)
+                                                      : FrameLayer.MAX_PAYLOAD_LENGTH;
+            sendQueueResolved(clientId, requestId, groupId, maxPayloadLength);
         }
     }
 
@@ -831,12 +834,15 @@ public final class ReplayerService {
      * @param clientId client identity
      * @param requestId the request being answered
      * @param queueId the queue it resolved to
+     * @param maxPayloadLength the row's
      */
-    private void sendQueueResolved(final long clientId, final long requestId, final int queueId) {
+    private void sendQueueResolved(final long clientId, final long requestId, final int queueId,
+                                   final int maxPayloadLength) {
         queueResolvedEncoder.wrapAndApplyHeader(controlBuffer, 0, outHeaderEncoder)
             .clientId(clientId)
             .requestId(requestId)
-            .queueId(queueId);
+            .queueId(queueId)
+            .maxPayloadLength(maxPayloadLength);
         offerControl(MessageHeaderEncoder.ENCODED_LENGTH + queueResolvedEncoder.encodedLength());
     }
 

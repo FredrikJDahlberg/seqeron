@@ -14,7 +14,7 @@ import org.agrona.SemanticVersion;
  */
 public final class LogVersion {
     /** The major version of the log this build writes. */
-    public static final int LOG_VERSION = 2;
+    public static final int LOG_VERSION = 3;
 
     /** What the consensus module and the service container are configured with. */
     public static final int APP_VERSION = SemanticVersion.compose(LOG_VERSION, 0, 0);

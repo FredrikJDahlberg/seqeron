@@ -249,6 +249,10 @@ public sealed class Application : IDisposable
     /// <summary>This replica's own <c>sourceId</c>, the one its topology row gives it.</summary>
     public int SourceId => _sourceId;
 
+    /// <summary>The longest payload a publish takes: the topology row's <c>maxPayload</c>, or what seqeron's own events
+    /// need if that is more. 0 until the Replayer has answered; a longer payload is <c>Refused</c>.</summary>
+    public int MaxPayloadLength => _session.MaxPayloadLength;
+
     public bool IsCaughtUp => _session.IsCaughtUp;
 
     public long LastClusterSeqNo => _session.LastClusterSeqNo;

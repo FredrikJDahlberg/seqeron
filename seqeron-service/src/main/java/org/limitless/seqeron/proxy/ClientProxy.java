@@ -925,6 +925,7 @@ public final class ClientProxy implements Application.Listener, Gateway.Listener
             count += directory.name(groupId) == null ? 0 : 1;
         }
         groupsOut.wrapAndApplyHeader(out, 0, headerOut);
+        groupsOut.maxPayloadLength(gateway != null ? gateway.maxPayloadLength() : app.maxPayloadLength());
         final GroupsResolvedEncoder.GroupsEncoder groups = groupsOut.groupsCount(count);
         for (int groupId = 1; groupId <= FrameLayer.MAX_GROUPS; groupId++) {
             final String name = directory.name(groupId);

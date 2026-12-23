@@ -101,7 +101,8 @@ The guarantees are conditional on these; spec §16 states them normatively (**A-
   and rebuild it on restart from a snapshot or the start of its queue.
 - **History is node-local:** from the start, from a snapshot cut, or from a recording position after a gap.
   There is no random access by `clusterSeqNo`.
-- **Opaque, bounded payloads:** at most 8,874 bytes, never decoded or modified by the cluster.
+- **Opaque, bounded payloads:** at most 8,874 bytes, or the topology row's limit, never decoded or modified by the
+  cluster.
 - **A topology first.** The cluster sequences nothing until `clusterctl load-topology` has activated its
   groups, and a pair is elected only once its rows are on the log.
 - **Pre-1.0.** The API may change between minor releases.
@@ -193,7 +194,7 @@ top-level rather than nested, per .NET design guidelines.
 
 | `tuning` field | default | meaning |
 |---|---|---|
-| `pendingCapacity` | 1,024 | messages tracked by confirmed ingress; beyond it `publish` returns `Declined`. A `Consumer` sends nothing and ignores it |
+| `pendingCapacity` | 1,024 | messages tracked by confirmed ingress; beyond it `publish` returns `Declined`. Each takes the row's payload limit plus 30 bytes, rounded up to 8: 9 MB in all at the default 8,874, 0.3 MB at 256. A `Consumer` sends nothing and ignores it |
 | `queueStallTimeoutMs` | 20,000 | no `ClusterHeartbeat` for this long fences with `QUEUE_STALLED` a designated instance, the leader's replica or a `Consumer`; any other logs it |
 | `recoveryStallTimeoutMs` | 60,000 | recovery dispatching nothing for this long fences with `RECOVERY_STALLED`, as above |
 
@@ -278,6 +279,7 @@ gateway.close();
 | `openConnection()` / `openConnection(data, offset, length)` | allocate a connection id and place `ConnectionOpened`, retried by `doWork()` |
 | `closeConnection(id)` | place `ConnectionClosed`; dropped for a connection the cluster never saw |
 | `publish(connectionId, payloadId, payload, offset, length)`, `publish(connectionId, groupMask, payloadId, payload, offset, length)` | submit a payload under this gateway's `sourceId`, to its own group or to those `groupMask` names ([Groups](#groups)); `Declined` while not serving |
+| `maxPayloadLength()` | the longest payload `publish` takes, from the topology row's `schemas` or `maxPayload` ([`clusterctl.md`](../operations/clusterctl.md#load-topology)); 0 until the groups resolve. Connection data must fit in it with 2 bytes to spare: a longer `openConnection` throws, and in the C++ stub returns `NO_CONNECTION` |
 | `isActivated()`, `isServing()`, `sourceId()`, `gatewayId()`, `isCaughtUp()`, `lastClusterSeqNo()` | instance state; `sourceId()` and `gatewayId()` are `UNRESOLVED` until a `GatewayRegistered` row names the instance |
 
 The C++ stub has every operation but `isActivated()` and `gatewayId()`, and its state lags the host by a hop (spec
@@ -324,6 +326,7 @@ otherwise.
 | `isLeading()` | gate open |
 | `publish(payloadId, payload, offset, length)`, `publish(groupMask, payloadId, payload, offset, length)` | submit under the application's `sourceId`, no connection, to its own group or to those `groupMask` names |
 | `reply(request, payloadId, payload, offset, length)` | submit under the **requester's** `sourceId`, `connectionId` and `groupMask`, so the originating gateway routes it. `request` is a `ReplyAddress`, which unlike the `Payload` outlives the callback: Java's is mutable, set with `set(payload)` in the request's `OutstandingWork` slot; C# and C++ take a value, `Payload.ReplyAddress` and `payload.replyAddress()` |
+| `maxPayloadLength()` | the longest payload `publish` and `reply` take, from the topology row's `schemas` or `maxPayload` ([`clusterctl.md`](../operations/clusterctl.md#load-topology)); 0 until the groups resolve |
 | `sourceId()`, `isCaughtUp()`, `lastClusterSeqNo()` | replica state; the C++ stub has no `sourceId()` |
 | `keepAlive()` | session keep-alive for a callback that spins, or waits on a snapshot record; `doWork()` already sends one per cycle |
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Adaptive.Agrona;
 using Adaptive.Agrona.Concurrent;
@@ -71,6 +72,56 @@ public class PendingSendsTest
         Assert.Equal(0, _pending.Count);
         Assert.Equal(0, _pending.Missing());
         Assert.False(_pending.IsFaulted);
+    }
+
+    [Fact(DisplayName = "copies sized to the longest body stay whole beside each other, and are resent as they were sent")]
+    public void CopiesAtTheLimitDoNotOverlap()
+    {
+        const int limit = 33; // the slot rounds up to 64 bytes
+        var sized = new PendingSends(3, limit);
+        var publisher = new IngressPublisher(sized);
+        var recorder = new Recorder();
+        for (int n = 1; n <= 3; n++)
+        {
+            var bytes = new byte[limit];
+            Array.Fill(bytes, (byte)n);
+            publisher.PublishPayload(recorder, 1, 2, PayloadId, 1, new UnsafeBuffer(bytes), limit);
+        }
+
+        recorder.LeadershipTermId = 2;
+        sized.OnLeadershipChanged(2);
+        Assert.Equal(3, sized.ResendMissing(recorder));
+        for (int n = 0; n < 3; n++)
+        {
+            Assert.Equal(recorder.Bodies[n], recorder.Bodies[3 + n]);
+        }
+    }
+
+    private sealed class Recorder : IIngressSender
+    {
+        public readonly List<byte[]> Bodies = new List<byte[]>();
+
+        public bool Send(IDirectBuffer frame, int length)
+        {
+            var copy = new byte[length - FrameLayer.MinIngressLength];
+            frame.GetBytes(FrameLayer.MinIngressLength, copy, 0, copy.Length);
+            Bodies.Add(copy);
+            return true;
+        }
+
+        public long ClusterSessionId => Own;
+
+        public long LeadershipTermId { get; set; } = 1;
+    }
+
+    [Fact(DisplayName = "the limit cannot change while a frame is pending")]
+    public void LimitIsFixedWhileAFrameIsPending()
+    {
+        Send(Own, 1, 1);
+        Assert.Throws<InvalidOperationException>(() => _pending.SetMaxBodyLength(64));
+        Arrive(Own, 1);
+        _pending.SetMaxBodyLength(64);
+        Assert.Equal(64, _pending.MaxBodyLength);
     }
 
     [Fact(DisplayName = "a leader change after every frame came back loses nothing")]

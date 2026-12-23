@@ -187,6 +187,7 @@ final class InProcessCluster implements AutoCloseable {
                                .preferenceRank((short)0)
                                .snapshot((short)1)
                                .groupId((short)GROUP_ID)
+                               .maxPayloadLength(FrameLayer.MAX_PAYLOAD_LENGTH)
                                .encodedLength();
         gatewayRow = body;
     }
@@ -200,6 +201,7 @@ final class InProcessCluster implements AutoCloseable {
                                    .applicationName("app-" + sourceId)
                                    .snapshot((short)0)
                                    .groupId((short)GROUP_ID)
+                                   .maxPayloadLength(FrameLayer.MAX_PAYLOAD_LENGTH)
                                    .encodedLength();
         applicationRow = body;
     }

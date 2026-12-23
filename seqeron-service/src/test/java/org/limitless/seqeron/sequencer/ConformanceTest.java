@@ -406,10 +406,10 @@ class ConformanceTest {
         assertEquals(8, GatewayStartedEncoder.BLOCK_LENGTH);
         assertEquals(28, SnapshotEndEncoder.BLOCK_LENGTH);
         assertEquals(512, GroupsRegisteredEncoder.BLOCK_LENGTH);
-        assertEquals(38, ApplicationRegisteredEncoder.BLOCK_LENGTH);
+        assertEquals(40, ApplicationRegisteredEncoder.BLOCK_LENGTH);
         for (final int[] event : new int[][] {{SystemFrame.GATEWAY_STARTED, 7}, {SystemFrame.SNAPSHOT_END, 27},
                                               {SystemFrame.GROUPS_REGISTERED, 511},
-                                              {SystemFrame.APPLICATION_REGISTERED, 37}}) {
+                                              {SystemFrame.APPLICATION_REGISTERED, 39}}) {
             final int length = systemFrame(event[0], SOURCE_ID, syntheticPayload(event[1]));
             assertRejected(() -> sequencer.sequenceMessage(ingress, 0, length, SESSION_ID, TIMESTAMP),
                            "systemEventType " + event[0]);

@@ -100,6 +100,8 @@
                description="The requestId of the request this answers (R-1)"/>
         <field name="queueId"   id="20016" type="int32"
                description="The queue's groupId (R-5)"/>
+        <field name="maxPayloadLength" id="20022" type="uint16"
+               description="The row's maxPayloadLength (T-4), or 8874 for the default queue"/>
     </sbe:message>
 
     <!-- ReplayerService -> Apps: "a cluster snapshot round was cut." -->

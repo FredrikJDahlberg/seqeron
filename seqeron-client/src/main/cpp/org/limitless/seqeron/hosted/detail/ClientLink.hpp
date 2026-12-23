@@ -181,6 +181,12 @@ class ClientLink
         return m_lastClusterSeqNo;
     }
 
+    /** The longest payload a publish takes, from the topology row (T-4); 0 until onGroupsResolved. */
+    [[nodiscard]] std::uint16_t maxPayloadLength() const noexcept
+    {
+        return m_maxPayloadLength;
+    }
+
     [[nodiscard]] Failure failure() const noexcept
     {
         return m_failure;
@@ -249,7 +255,8 @@ class ClientLink
         {
             return protocol::Publish::Declined;
         }
-        if (m_groups.frameMask(groupMask) == app::detail::GroupResolution::NOT_ADDRESSABLE)
+        if (payloadLength > m_maxPayloadLength ||
+            m_groups.frameMask(groupMask) == app::detail::GroupResolution::NOT_ADDRESSABLE)
         {
             return protocol::Publish::Refused;
         }
@@ -317,6 +324,7 @@ class ClientLink
     std::int64_t m_epoch = 0;
     bool m_attached = false;
     bool m_canPublish = false;
+    std::uint16_t m_maxPayloadLength = 0;
 
   private:
     std::int64_t m_lastCommandSeq = 0;
@@ -477,6 +485,7 @@ class ClientLink
 
     void onGroupsResolved(wire::GroupsResolved message)
     {
+        m_maxPayloadLength = message.maxPayloadLength();
         std::vector<protocol::SnapshotGroup> table;
         auto& groups = message.groups();
         while (groups.hasNext())

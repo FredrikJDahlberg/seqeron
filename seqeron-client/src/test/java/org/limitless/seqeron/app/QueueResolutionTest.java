@@ -61,6 +61,7 @@ class QueueResolutionTest {
         resolved(CLIENT_ID, 1, 3);
 
         assertEquals(3, resolution.groupId());
+        assertEquals(256, resolution.maxPayloadLength());
     }
 
     @Test
@@ -127,7 +128,8 @@ class QueueResolutionTest {
             .wrapAndApplyHeader(buffer, 0, new MessageHeaderEncoder())
             .clientId(clientId)
             .requestId(requestId)
-            .queueId(queueId);
+            .queueId(queueId)
+            .maxPayloadLength(256);
         resolution.onControl(buffer, 0, MessageHeaderEncoder.ENCODED_LENGTH + QueueResolvedEncoder.BLOCK_LENGTH);
     }
 

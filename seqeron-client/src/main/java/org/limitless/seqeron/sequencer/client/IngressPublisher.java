@@ -72,7 +72,8 @@ public final class IngressPublisher {
     }
 
     private Publish offer(final IngressSender sender, final int length) {
-        if (length == SystemFrame.REFUSED) {
+        if (length == SystemFrame.REFUSED ||
+            tracker != null && length - FrameLayer.MIN_INGRESS_LENGTH > tracker.maxBodyLength()) {
             return Publish.REFUSED;
         }
         if (tracker != null && (tracker.isHolding() || tracker.isFull())) {

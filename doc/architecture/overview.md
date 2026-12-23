@@ -278,7 +278,7 @@ shortens an application's restart, not a member's. [`snapshot.md`](snapshot.md) 
 | | |
 | --- | --- |
 | members | up to seven, bounded by the 70-port cluster block |
-| payload | 8,874 bytes per message; larger payloads are split by the application |
+| payload | 8,874 bytes per message, or less by a topology row's `schemas` or `maxPayload`; larger payloads are split by the application |
 | node recovery | full-log replay without a `<snapshots>` policy, so time and archive size grow with the history the archive holds (the heartbeat alone is about 86,400 messages a day); with one, a replay of the log since a cluster snapshot |
 | queue history | with a `<snapshots>` policy, purged on each member and each gateway host below its newest restart-safe cut |
 | Raft log | with a `<snapshots>` policy, trimmed by each member below its two newest restart-safe snapshots and the derivation's first checkpoint; otherwise it grows |

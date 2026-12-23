@@ -20,6 +20,7 @@ import org.agrona.concurrent.UnsafeBuffer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.protocol.ReplayProtocol;
 import org.limitless.seqeron.protocol.SeqeronCounters;
 import org.limitless.seqeron.sbe.replay.MessageHeaderDecoder;
@@ -57,7 +58,8 @@ class ReplayerServiceTest {
      * all but QueueResolved.
      */
     private record
-        Reply(int templateId, long clientId, long requestId, long replaySessionId, long catchUpPosition, int queueId) {
+        Reply(int templateId, long clientId, long requestId, long replaySessionId, long catchUpPosition, int queueId,
+              int maxPayloadLength) {
     }
 
     private final List<Logger.LoggerEvent> events = new ArrayList<>();
@@ -995,6 +997,17 @@ class ReplayerServiceTest {
     }
 
     @Test
+    void aQueueRequestIsAnsweredWithTheRowsLongestPayload() {
+        serve(QueueResolver.EVERY_GROUP,
+              new TopologyLoad().groups(3, "pricing").gatewayRow(5, 9, "GW-A", 3, 512).applicationRow(16, 3, 64));
+
+        assertEquals(512, queueRequest(CLIENT, 1, ReplayProtocol.NO_SOURCE_ID, "GW-A").maxPayloadLength());
+        assertEquals(64, queueRequest(CLIENT, 2, 16, "").maxPayloadLength());
+        assertEquals(FrameLayer.MAX_PAYLOAD_LENGTH,
+                     queueRequest(CLIENT, 3, ReplayProtocol.NO_SOURCE_ID, "").maxPayloadLength(), "no row to name one");
+    }
+
+    @Test
     void aQueueRequestBeforeItsRowIsHeldAndLoggedOnceThenResolved() {
         final TopologyLoad load = new TopologyLoad().groups(GROUP_ID, "a", OTHER_GROUP_ID, "b");
         serve(QueueResolver.EVERY_GROUP, load);
@@ -1088,17 +1101,18 @@ class ReplayerServiceTest {
             final ReplayingDecoder decoder = new ReplayingDecoder();
             decoder.wrap(buffer, offset, header.blockLength(), header.version());
             return new Reply(header.templateId(), decoder.clientId(), decoder.requestId(), decoder.replaySessionId(),
-                             decoder.catchUpPosition(), 0);
+                             decoder.catchUpPosition(), 0, 0);
         }
         if (header.templateId() == QueueResolvedDecoder.TEMPLATE_ID) {
             final QueueResolvedDecoder decoder = new QueueResolvedDecoder();
             decoder.wrap(buffer, offset, header.blockLength(), header.version());
-            return new Reply(header.templateId(), decoder.clientId(), decoder.requestId(), 0, 0, decoder.queueId());
+            return new Reply(header.templateId(), decoder.clientId(), decoder.requestId(), 0, 0, decoder.queueId(),
+                             decoder.maxPayloadLength());
         }
         assertEquals(ReplayPendingDecoder.TEMPLATE_ID, header.templateId());
         final ReplayPendingDecoder decoder = new ReplayPendingDecoder();
         decoder.wrap(buffer, offset, header.blockLength(), header.version());
-        return new Reply(header.templateId(), decoder.clientId(), decoder.requestId(), 0, 0, 0);
+        return new Reply(header.templateId(), decoder.clientId(), decoder.requestId(), 0, 0, 0, 0);
     }
 
     /** The most recent replay served to an app. */

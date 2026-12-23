@@ -170,7 +170,7 @@ final class Session implements AutoCloseable {
         this.queueGatewayName = gatewayName == null ? "" : gatewayName;
         this.queueStallTimeoutMs = queueStallTimeoutMs;
         this.recoveryStallTimeoutMs = recoveryStallTimeoutMs;
-        this.pending = new PendingSends(pendingCapacity);
+        this.pending = new PendingSends(pendingCapacity, 0); // sized once the row is known
         this.publisher = new IngressPublisher(pending);
         this.recoveryStall = new RecoveryStallFence(recoveryStallTimeoutMs);
         this.queueStall = new QueueStallFence(queueStallTimeoutMs);
@@ -247,6 +247,8 @@ final class Session implements AutoCloseable {
         queueResolution.doTimers(!queueRequestPublication.isConnected());
         final int groupId = queueResolution.groupId();
         if (groupId != QueueResolution.UNRESOLVED) {
+            pending.setMaxBodyLength(
+                Math.max(queueResolution.maxPayloadLength(), SystemFrame.MAX_FACADE_BODY_LENGTH));
             receiver.start(aeron, memberId, groupId);
             closeQueueResolution();
             ++work;
@@ -337,6 +339,11 @@ final class Session implements AutoCloseable {
     /** Send nothing new while this holds: an older term's frames are still unseen, and neither resent nor dropped. */
     boolean isHolding() {
         return pending.isHolding();
+    }
+
+    /** The longest payload a publish takes (T-4); 0 until the Replayer has named this instance's queue. */
+    int maxPayloadLength() {
+        return pending.maxBodyLength();
     }
 
     /** Whether any frame this instance sent is not yet on its queue. */

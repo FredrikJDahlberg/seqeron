@@ -163,7 +163,7 @@ internal sealed class Session : IDisposable
         SbeBuffers.Wrap(_queueRequestView, _queueRequestBuffer, 0, QueueRequestLength);
         _queueStallTimeoutMs = queueStallTimeoutMs;
         _recoveryStallTimeoutMs = recoveryStallTimeoutMs;
-        _pending = new PendingSends(pendingCapacity);
+        _pending = new PendingSends(pendingCapacity, 0); // sized once the row is known
         _publisher = new IngressPublisher(_pending);
         _recoveryStall = new RecoveryStallFence(recoveryStallTimeoutMs);
         _queueStall = new QueueStallFence(queueStallTimeoutMs);
@@ -232,6 +232,7 @@ internal sealed class Session : IDisposable
         int groupId = _queueResolution.GroupId;
         if (groupId != QueueResolution.Unresolved)
         {
+            _pending.SetMaxBodyLength(Math.Max(_queueResolution.MaxPayloadLength, SystemFrame.MaxFacadeBodyLength));
             _receiver.Start(_aeron, _memberId, groupId);
             CloseQueueResolution();
             ++work;
@@ -332,6 +333,10 @@ internal sealed class Session : IDisposable
 
     /// <summary>Whether any frame this instance sent is not yet on its queue.</summary>
     internal bool HasPending => _pending.Count > 0;
+
+    /// <summary>The longest payload a publish takes (T-4); 0 until the Replayer has named this instance's
+    /// queue.</summary>
+    internal int MaxPayloadLength => _pending.MaxBodyLength;
 
     /// <summary>The cluster session the sender holds.</summary>
     internal long ClusterSessionId => _sender.ClusterSessionId;
