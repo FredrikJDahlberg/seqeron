@@ -51,7 +51,7 @@ against the arm, each run with a 30 s warm-up that is discarded and 120 s measur
 | payload sweep | 1 KiB, 8 KiB (256 B only if the 1 KiB cell fails) | 20k; 1 KiB also 100k | `direct`, `hosted-spin` | 5 |
 | knee | 18 B, 1 KiB | ramp to saturation | `direct`, `hosted-spin` | 2 |
 | soak | 256 B | 20k for 1 h | `direct`, `hosted-spin` | 1 |
-| gate edge | 18 B | flood, leader paused 4.5 s | `hosted` and `direct`, both off the cluster on the fourth host | 5 |
+| gate edge | 100 B | flood, leader paused 4.5 s | `hosted` and `direct`, both off the cluster on the fourth host | 5 |
 
 The gate-edge set records, per run, the commands offered, sequenced and lost, any sequenced twice or out of order, the
 commands the host dropped at the edge and how long the gate was shut; the hosted arm must lose at least what the host
@@ -173,7 +173,8 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
   they are taken, the leader's member stopped (`node.sh pause`) for `HOP_EDGE_PAUSE_S`, and a line per run with a verdict.
   Hosted passes with nothing duplicated or out of order, an edge seen, at least one command dropped by the host (else the
   edge proved nothing) and at least as many lost, since nothing is resent (spec A-10); direct with nothing duplicated or out of order and an edge seen;
-  both with `hop-order-check.py`'s comparison of the members. It exits 1 if any run fails. The flood ends at `HOP_EDGE_FLOOD_MS`;
+  both with `hop-order-check.py`'s comparison of the members. The hosted line's `outage_ms` is the longest time between two sequenced
+  markers: the interruption the client sees from the leader's stop to the next message. It exits 1 if any run fails. The flood ends at `HOP_EDGE_FLOOD_MS`;
   a run that offers `HOP_EDGE_COUNT` markers (default 60 million) fails, since the pause may then come after the last one. A marker's
   index is 28 bits in both benches, so a run holds 268 million, and a larger `--count` is refused.
   On c6in.8xlarge members, five runs of each arm, twice (two launches), while the stub still resent (before
@@ -188,7 +189,7 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
 - `hop-analyze.py <results>…` applies the rule's latency part: per rate and hosted mode, the hosted median of each percentile
   must lie within the direct runs' range plus the margin (`--margins`, `--min-runs`), and no run may fail or lose a marker. A run with p99.9
   at or above `--stall-us` (5 ms) is a stall: it is listed and left out of the comparison and of `--min-runs`, and each arm's worst
-  p99.9 is printed.
+  p99.9 is printed. `--summary` prints each cell's figures without a `direct` arm or a comparison, stalled runs included.
 
 The rate sweep, the idle-strategy set, the payload sweep and the knee of Test 1b run with these settings; the 1 KiB run at 100k msg/s is a
 second invocation with `HOP_PAYLOADS=1024 HOP_RATES=100000`. Not built yet:
@@ -257,7 +258,7 @@ are in §5.
 ### Test 3: replay across a network, and the cost of a forced archive
 
 Every replay in the suites is served over loopback or IPC, which loses nothing and has no bandwidth limit.
-`replay-remote.sh` repeats `ReplayColdStartTest`'s measurement twice against one preloaded cluster: a cold
+`replay-remote.sh` repeats `ReplayColdStartTest`'s measurement, with 100-byte frames, twice against one preloaded cluster: a cold
 `ClusterProbe follow` on member 1, replayed over `aeron:ipc`, and a gateway host on a fourth host, whose relay copies
 the queue recording over UDP before a cold follow replays it there. Each phase checks the replica delivered every
 preloaded frame, and with `REPLAY_COLD=1` starts on an empty page cache.

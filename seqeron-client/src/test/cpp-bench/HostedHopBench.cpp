@@ -14,7 +14,9 @@
 // With --flood-ms the schedule is dropped: markers are offered as fast as the stub takes them for F ms, or until N,
 // and the run ends once every one offered is sequenced, or T ms (default 20000) after the last sequenced. It prints
 // FLOODING when it starts, then a line of the offered, sequenced and lost markers, any duplicated or out of order, and
-// how long the gate was shut at its last edge. What an edge loses is not resent (A-10), and the bench, unlike an
+// how long the gate was shut at its last edge. outage_ms= is the longest time between two markers sequenced one after
+// the other, which across a stopped leader is the interruption the client sees; -1 when none was sequenced after the
+// gate last reopened. What an edge loses is not resent (A-10), and the bench, unlike an
 // application, does not submit it again.
 
 #include <algorithm>
@@ -151,6 +153,7 @@ struct Run
         else
         {
             latency[static_cast<std::size_t>(index)] = now - due(index);
+            longestGapNs = seen > 0 ? std::max(longestGapNs, now - lastNs) : 0;
             seen++;
             lastNs = now;
             outOfOrder += index < highest ? 1 : 0;
@@ -191,6 +194,7 @@ struct Run
     std::int64_t floodNs = 0;
     std::int64_t settleNs = 0;
     std::int64_t lastNs = 0;
+    std::int64_t longestGapNs = 0;
     std::int64_t highest = -1;
     std::int64_t duplicates = 0;
     std::int64_t outOfOrder = 0;
@@ -327,11 +331,12 @@ void reportFlood(const Run& run, const std::size_t payload, const std::int64_t w
     const bool edged = run.edges > 0 && run.reopenedNs > run.closedNs;
     const auto ms = [](const std::int64_t ns) { return static_cast<double>(ns) / 1'000'000.0; };
     std::printf("arm=hosted-edge payload=%zu offered=%lld sequenced=%lld lost=%lld duplicates=%lld out_of_order=%lld "
-                "window_declines=%lld edges=%lld gate_shut_ms=%.1f\n",
+                "window_declines=%lld edges=%lld gate_shut_ms=%.1f outage_ms=%.1f\n",
                 payload, static_cast<long long>(run.sent), static_cast<long long>(run.seen),
                 static_cast<long long>(run.sent - run.seen), static_cast<long long>(run.duplicates),
                 static_cast<long long>(run.outOfOrder), static_cast<long long>(windowDeclines),
-                static_cast<long long>(run.edges), edged ? ms(run.reopenedNs - run.closedNs) : -1.0);
+                static_cast<long long>(run.edges), edged ? ms(run.reopenedNs - run.closedNs) : -1.0,
+                edged && run.lastNs > run.reopenedNs ? ms(run.longestGapNs) : -1.0);
     std::fflush(stdout);
 }
 

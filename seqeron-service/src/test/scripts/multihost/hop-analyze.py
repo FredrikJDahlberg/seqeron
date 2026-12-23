@@ -2,6 +2,7 @@
 """hop-analyze.py — applies the latency part of Test 1's rule to hop-matrix.sh's result files.
 
     hop-analyze.py [--margins P50,P99,P999] [--min-runs N] [--stall-us US] hop-*.txt
+    hop-analyze.py --summary [--stall-us US] hop-*.txt
 
 For each rate and each hosted mode, over the runs of both arms, a percentile passes when the hosted arm's median across
 its runs lies within [min(direct) - margin, max(direct) + margin], the range the direct arm's own runs span. A pair
@@ -20,6 +21,10 @@ A run's hist= field (the bench's latencies as bucket:count pairs, 32 buckets to 
 is merged across each arm's runs outside stalls, and the merged p50, p99, p99.9, p99.99 and max are printed beside the
 medians of the runs' percentiles, which cannot show a tail rarer than one run's samples. They are reported, not
 judged; a bucket's lower edge is the value, so they read up to 3% low.
+
+With --summary no arm is compared and no direct runs are needed: each rate, payload and mode gets the median and range
+of its runs' percentiles and their merged histogram, stalled runs included and counted. It exits 1 when a run failed or
+lost a marker, or an order check did not pass.
 
 Not evaluated here, since hop-matrix.sh does not record them: commands lost at a gate edge (H-17) and the host's
 cores. Exits 1 when any pair fails, 2 on unreadable input.
@@ -104,10 +109,30 @@ def span(values):
     return f"{min(values):.1f}-{max(values):.1f}"
 
 
+def summarize(runs, failed, stall_us):
+    """Prints each cell's figures, and returns whether every run has a result and all of its markers."""
+    ok = bool(runs) and not failed
+    if not runs:
+        print("FAIL  no runs")
+    for (rate, payload, mode), cell in sorted(runs.items()):
+        lost = sum(run["seen"] < run["expected"] for run in cell)
+        stalled = sum(run["p99.9"] >= stall_us for run in cell)
+        declines = sum(run.get("window_declines", 0) for run in cell)
+        print(f"{'FAIL' if lost else 'OK'}  rate={rate} payload={payload} {mode}  ({len(cell)} runs; {stalled} stalled; "
+              f"{lost} lost markers; {declines:.0f} window declines)")
+        for percentile in PERCENTILES:
+            values = [run[percentile] for run in cell]
+            print(f"        {percentile} median {statistics.median(values):.1f} range {span(values)}")
+        print(f"        merged {merged_line(cell)}")
+        ok = ok and not lost
+    return ok
+
+
 def main(argv):
     margins = [25.0, 250.0, 2000.0]
     min_runs = 5
     stall_us = 5000.0
+    summary = False
     paths = []
     args = iter(argv)
     for arg in args:
@@ -117,6 +142,8 @@ def main(argv):
             min_runs = int(next(args))
         elif arg == "--stall-us":
             stall_us = float(next(args))
+        elif arg == "--summary":
+            summary = True
         else:
             paths.append(arg)
     if len(margins) != 3 or not paths:
@@ -131,6 +158,8 @@ def main(argv):
     ok = not failed
     for line in failed:
         print(f"FAIL  run without a result: {line}")
+    if summary:
+        return 0 if summarize(runs, failed, stall_us) else 1
     for (rate, payload, mode) in sorted(runs):
         if mode == "direct":
             continue

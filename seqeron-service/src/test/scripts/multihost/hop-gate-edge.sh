@@ -7,16 +7,17 @@
 # reopens once it is caught up, whoever leads; a client on the leader's member would not lead again, and both pay the
 # gateway host's log relay and UDP ingress, so the arms' times are not the matrix's and are not judged. hosted is
 # hosted_hop_bench through a host inside the gateway host; direct is hop_bench of the tag (MULTIHOST_DIRECT_BENCH, on
-# the fourth host), an app::Application on the gateway host's driver. The arm floods for HOP_EDGE_FLOOD_MS, the
-# leader's member is stopped (SIGSTOP) HOP_EDGE_BEFORE_S seconds into the flood for HOP_EDGE_PAUSE_S seconds, and the
-# bench ends once every marker it offered is sequenced, or HOP_EDGE_SETTLE_MS after the last that was. Its line, the
-# hosted host's epochDrops, and the members' queue comparison (hop-order-check.py) are a run's
-# line in <results>/hop-edge-<stamp>.txt.
+# the fourth host), an app::Application on the gateway host's driver. The arm floods 100-byte markers for
+# HOP_EDGE_FLOOD_MS, the leader's member is stopped (SIGSTOP) HOP_EDGE_BEFORE_S seconds into the flood for
+# HOP_EDGE_PAUSE_S seconds, and the bench ends once every marker it offered is sequenced, or HOP_EDGE_SETTLE_MS after
+# the last that was. Its line, the hosted host's epochDrops, and the members' queue comparison (hop-order-check.py) are
+# a run's line in <results>/hop-edge-<stamp>.txt. The hosted line's outage_ms is the interruption the client sees: the
+# longest time between two sequenced markers, from the last under the stopped leader to the next.
 #
 # A hosted run passes when none was sequenced twice or out of order, the gate shut and reopened, the host dropped at
 # least one command at the edge (otherwise the edge proved nothing), and at least as many were lost: a dropped command
-# must not come back. A direct run passes when none was sequenced twice or out of order and the gate shut and reopened;
-# its lost and declined counts are the baseline the hosted arm's drops are read against, and are not judged. A direct
+# must not come back, and markers were sequenced after the gate reopened. A direct run passes when none was sequenced
+# twice or out of order and the gate shut and reopened; its lost and declined counts are the baseline the hosted arm's drops are read against, and are not judged. A direct
 # client the cluster fences has no result and fails. Exits 1 if any run fails.
 #
 #   HOP_EDGE_REPEATS     repeats                                         (default 5)
@@ -100,7 +101,7 @@ run_arm() {
 
     out="$(mktemp)"
     node "${MULTIHOST_CLIENT}" bench --cpus "${MULTIHOST_BENCH_CPUS:-}" "${bench_args[@]}" --rate 1000000 \
-        --count "${COUNT}" --flood-ms "${FLOOD_MS}" --settle-ms "${SETTLE_MS}" > "${out}" 2>&1 &
+        --count "${COUNT}" --payload 100 --flood-ms "${FLOOD_MS}" --settle-ms "${SETTLE_MS}" > "${out}" 2>&1 &
     bench_pid=$!
     node "${MULTIHOST_CLIENT}" wait-log bench FLOODING 60 || {
         echo "ERROR: the bench is not flooding after 60 s" >&2
@@ -137,6 +138,7 @@ run_arm() {
         (( $(number "${bench_line}" offered) < COUNT )) || reasons+=("flood ended at HOP_EDGE_COUNT")
         (( $(number "${bench_line}" edges) >= 1 )) || reasons+=("no gate edge")
         if [[ "${arm}" == hosted ]]; then
+            [[ "$(number "${bench_line}" outage_ms)" != -1.0 ]] || reasons+=("nothing sequenced after the edge")
             (( ${drops:-0} > 0 )) || reasons+=("the host dropped nothing")
             (( ${lost:-0} >= ${drops:-0} )) || reasons+=("lost ${lost:-?} of ${drops:-?} dropped")
         fi
