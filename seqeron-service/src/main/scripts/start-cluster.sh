@@ -14,7 +14,11 @@
 #
 # The cluster refuses everything before its groups are active.
 # SEQERON_TOPOLOGY names a topology file to load once the member runs; without it, load one with
-# clusterctl.sh load-topology, and the probe replica waits until then.
+# clusterctl.sh load-topology, and the probe replica waits until then. Leave it out when restarting on kept state: the
+# topology is part of that state, and load-topology fails once the queue no longer reaches its start.
+#
+# The probe keeps no snapshot, so on a member restarted after a snapshot round, whose queue no longer reaches its
+# start, it exits. The member runs on without it.
 #
 # Ctrl-C (or kill $$ / kill -- -$$) stops all of them cleanly.
 #
@@ -125,19 +129,20 @@ cleanup() {
 trap cleanup INT TERM
 
 # ── Monitor ───────────────────────────────────────────────────────────────────
-# Wait until any child exits unexpectedly, then stop the rest.
+# Wait until the member exits, then stop the rest. The probe is only an observer, so its exit is reported and the
+# member runs on.
 
-wait_any() {
-    while true; do
-        for pid in "${ALL_PIDS[@]}"; do
-            if ! kill -0 "${pid}" 2>/dev/null; then
-                echo "[cluster.sh] Process ${pid} exited — shutting down"
-                return
-            fi
-        done
+wait_member() {
+    while kill -0 "${SEQ_PID}" 2>/dev/null; do
+        if [[ -n "${APP_PID}" ]] && ! kill -0 "${APP_PID}" 2>/dev/null; then
+            echo "[cluster.sh] WARN: ClusterProbe exited — the member runs on; see ${APP_LOG}" >&2
+            APP_PID=""
+            ALL_PIDS=("${SEQ_PID}")
+        fi
         sleep 1
     done
+    echo "[cluster.sh] SequencerServer exited — shutting down"
 }
 
-wait_any
+wait_member
 cleanup

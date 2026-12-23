@@ -224,7 +224,7 @@ Prometheus and Grafana provisioning). `./gradlew operatorDistZip` archives it as
 
 | script | purpose |
 |--------|---------|
-| `start-cluster.sh` | start a single-member cluster and a `ClusterProbe follow` consumer in the background; Ctrl-C stops both. `SEQERON_TOPOLOGY` names a topology document to load once the member runs; without one the consumer waits for a `load-topology`. `SEQERON_NO_CONSUMERS=1` leaves out the consumer, for a caller that runs its own |
+| `start-cluster.sh` | start a single-member cluster and a `ClusterProbe follow` consumer in the background; Ctrl-C stops both. The consumer keeps no snapshot, so after a restart from a cluster snapshot it exits and the member runs on. Leave `SEQERON_TOPOLOGY` out of such a restart: the state holds the topology, and `load-topology` fails there. `SEQERON_TOPOLOGY` names a topology document to load once the member runs; without one the consumer waits for a `load-topology`. `SEQERON_NO_CONSUMERS=1` leaves out the consumer, for a caller that runs its own |
 | `start-gateway-host.sh` | make a host that runs no member able to run clients: `ReplayerServer` in gateway-host mode, relaying a member's log and deriving its queues onto the host's own. `SEQERON_GROUPS` (required: the `groupId`s whose queues it derives, comma-separated), `SEQERON_NODE_ID` (3), `SEQERON_ARCHIVE_ENDPOINTS` (the three localhost members), `SEQERON_HOST` (`localhost`) |
 | `start-client-proxy.sh` | run the host of one hosted client, `ClientProxy`, beside a member or gateway host; the arguments are its `-Dproxy.*=` properties ([Client proxy](#client-proxy)) |
 | `stop-cluster.sh` | stop everything the start scripts launched, and any `SEQERON_EXTRA_PROCESSES="label\|pattern;…"` a caller adds |
