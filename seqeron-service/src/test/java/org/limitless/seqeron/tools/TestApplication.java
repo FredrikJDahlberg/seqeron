@@ -70,6 +70,8 @@ public final class TestApplication implements Application.Listener, SnapshotList
     private final ClusterProbe.MarkerEncoder marker = new ClusterProbe.MarkerEncoder();
     private Application app;
     private long markerSeqNo;
+    /** Whether the next own marker sequenced is the first since this replica began to lead. */
+    private boolean firstMarkerDue;
     private volatile boolean fenced;
 
     public static void main(final String[] args) {
@@ -139,6 +141,7 @@ public final class TestApplication implements Application.Listener, SnapshotList
     @Override
     public void onLeadershipChanged(final boolean leading) {
         log(leading ? "now leading — submitting markers" : "not leading — silent");
+        firstMarkerDue = leading;
         if (leading && resume) {
             markerSeqNo = sequencedMarkers;
             log("resumes after marker %d", sequencedMarkers);
@@ -153,6 +156,10 @@ public final class TestApplication implements Application.Listener, SnapshotList
         }
         sequencedMarkers++;
         digest = digest * 31 + payload.clusterSeqNo();
+        if (firstMarkerDue) {
+            firstMarkerDue = false;
+            log("first marker since leading sequenced");
+        }
         if (resume) {
             final long seqNo = payload.buffer().getLong(payload.bodyOffset(), ByteOrder.LITTLE_ENDIAN);
             if (seqNo != sequencedMarkers) {
