@@ -11,6 +11,9 @@ namespace Org.Limitless.Seqeron.Sequencer.Client;
 /// </summary>
 public interface IIngressTracker
 {
+    /// <summary>The longest payload or system event body a tracked frame may carry; a longer one is refused.</summary>
+    int MaxBodyLength { get; }
+
     /// <summary>Whether another frame can be tracked; one that cannot must not be sent.</summary>
     bool IsFull { get; }
 

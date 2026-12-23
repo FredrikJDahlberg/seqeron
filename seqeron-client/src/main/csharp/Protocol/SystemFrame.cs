@@ -1,3 +1,4 @@
+using System.Linq;
 using Adaptive.Agrona;
 using Org.Limitless.Seqeron.Util;
 using Frame = Org.Limitless.Seqeron.Sbe.Frame;
@@ -134,6 +135,13 @@ public sealed class SystemFrame
                 return NotIngressLegal;
         }
     }
+
+    /// <summary>The longest body among the events a façade publishes itself, a <c>ConnectionOpened</c> counted without its
+    /// data: the least a client must be able to send, whatever its row's <c>maxPayloadLength</c> says (T-4).</summary>
+    public static readonly int MaxFacadeBodyLength = new[] {
+        Frame.SnapshotEnd.BlockLength, Frame.ApplicationStarted.BlockLength, Frame.GatewayStarted.BlockLength,
+        Frame.ConnectionClosed.BlockLength, Frame.ConnectionOpened.BlockLength + sizeof(ushort)
+    }.Max();
 
     private readonly Frame.MessageHeader _headerEncoder = new Frame.MessageHeader();
     private readonly Frame.UnsequencedSystem _systemEncoder = new Frame.UnsequencedSystem();

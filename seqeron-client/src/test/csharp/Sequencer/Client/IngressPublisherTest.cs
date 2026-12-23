@@ -62,6 +62,8 @@ public class IngressPublisherTest
 
         public bool IsHolding => Holding;
 
+        public int MaxBodyLength => FrameLayer.MaxPayloadLength;
+
         public bool IsFull => Full;
 
         public void Track(IDirectBuffer frame, int length, long clusterSessionId, long leadershipTermId)
@@ -110,6 +112,36 @@ public class IngressPublisherTest
         {
             Assert.True(buffer.GetByte(8 + i) == carried[i], $"payload byte {i}");
         }
+    }
+
+    [Fact(DisplayName = "a payload above the tracker's limit is refused with nothing offered, and one at it is published")]
+    public void PayloadAboveTheTrackersLimitIsRefused()
+    {
+        var pending = new PendingSends(4, 100);
+        var limited = new IngressPublisher(pending);
+
+        Assert.Equal(Publish.Refused, limited.PublishPayload(_sender, SourceId, ConnectionId, PayloadId, GroupMask,
+                                                             Payload(101), 101));
+        Assert.Equal(0, _sender.Calls);
+        Assert.Equal(Publish.Published, limited.PublishPayload(_sender, SourceId, ConnectionId, PayloadId, GroupMask,
+                                                               Payload(100), 100));
+        Assert.Equal(1, pending.Count);
+    }
+
+    [Fact(DisplayName = "the least limit takes every event a façade publishes itself")]
+    public void LeastLimitTakesTheFacadesOwnEvents()
+    {
+        var limited = new IngressPublisher(new PendingSends(8, SystemFrame.MaxFacadeBodyLength));
+
+        foreach (int systemEvent in new[] { SystemFrame.SnapshotEnd, SystemFrame.ApplicationStarted,
+                                            SystemFrame.GatewayStarted, SystemFrame.ConnectionClosed })
+        {
+            int length = SystemFrame.IngressBlockLength(systemEvent);
+            Assert.Equal(Publish.Published, limited.PublishSystem(_sender, SourceId, ConnectionId, systemEvent,
+                                                                  Payload(length), length));
+        }
+        Assert.Equal(Publish.Published, limited.PublishSystem(_sender, SourceId, ConnectionId,
+                                                              SystemFrame.ConnectionOpened, Payload(2), 2));
     }
 
     [Fact(DisplayName = "an application payload is wrapped with the caller's identity and the sender's session")]

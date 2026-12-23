@@ -67,6 +67,7 @@ public class QueueResolutionTest
         Resolved(ClientId, 1, 3);
 
         Assert.Equal(3, _resolution.GroupId);
+        Assert.Equal(256, _resolution.MaxPayloadLength);
     }
 
     [Fact]
@@ -140,6 +141,7 @@ public class QueueResolutionTest
         encoder.ClientId = clientId;
         encoder.RequestId = requestId;
         encoder.QueueId = queueId;
+        encoder.MaxPayloadLength = 256;
         using var wire = new UnsafeBuffer(bytes);
         _resolution.OnControl(wire, 0, bytes.Length);
     }

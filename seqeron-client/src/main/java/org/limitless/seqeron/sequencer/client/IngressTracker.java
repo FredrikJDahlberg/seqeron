@@ -10,6 +10,9 @@ import org.agrona.DirectBuffer;
  * implementation; the C++ twin is {@code sequencer/client/IngressTracker.hpp}.
  */
 public interface IngressTracker {
+    /** The longest payload or system event body a tracked frame may carry; a longer one is refused. */
+    int maxBodyLength();
+
     /** Whether another frame can be tracked; one that cannot must not be sent. */
     boolean isFull();
 

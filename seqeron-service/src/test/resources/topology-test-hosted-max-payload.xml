@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    topology-test-hosted-quiet.xml with a maxPayload of 64 bytes. HostedCppStubTest loads it after that one.
+-->
+<topology xmlns="http://limitless.org/seqeron/topology/1">
+    <groups>
+        <group name="test" id="1"/>
+    </groups>
+
+    <applications>
+        <application name="TestApplication" sourceId="16" group="test" snapshot="true" maxPayload="64"
+                     description="A hosted TestApplication, with no rounds"/>
+    </applications>
+</topology>

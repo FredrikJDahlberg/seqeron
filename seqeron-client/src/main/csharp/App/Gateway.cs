@@ -193,8 +193,11 @@ public sealed class Gateway : IDisposable
     /// <param name="offset">where they start in <paramref name="connectionData"/></param>
     /// <param name="length">how many there are</param>
     /// <returns>the connection's id, or <see cref="NoConnection"/> if this instance is not serving</returns>
+    /// <exception cref="ArgumentException">the data and its 2-byte length are above
+    /// <see cref="MaxPayloadLength"/></exception>
     public int OpenConnection(IDirectBuffer connectionData, int offset, int length)
     {
+        CheckConnectionData(length);
         var data = new byte[length];
         connectionData.GetBytes(offset, data, 0, length);
         return _connections.Open(data);
@@ -203,7 +206,17 @@ public sealed class Gateway : IDisposable
     /// <summary>The same from a span.</summary>
     public int OpenConnection(ReadOnlySpan<byte> connectionData)
     {
+        CheckConnectionData(connectionData.Length);
         return _connections.Open(connectionData.ToArray());
+    }
+
+    private void CheckConnectionData(int length)
+    {
+        if (_lifecycle.IsServing && sizeof(ushort) + length > _session.MaxPayloadLength)
+        {
+            throw new ArgumentException(
+                $"connection data of {length} bytes does not fit maxPayload {_session.MaxPayloadLength}");
+        }
     }
 
     /// <summary>The same for a connection whose only identity is its id.</summary>
@@ -285,6 +298,10 @@ public sealed class Gateway : IDisposable
 
     /// <summary>This instance's list row, or <see cref="Unresolved"/> until a row names it.</summary>
     public int GatewayId => _lifecycle.GatewayId;
+
+    /// <summary>The longest payload a publish takes: the topology row's <c>maxPayload</c>, or what seqeron's own events
+    /// need if that is more. 0 until the Replayer has answered; a longer payload is <c>Refused</c>.</summary>
+    public int MaxPayloadLength => _session.MaxPayloadLength;
 
     public bool IsCaughtUp => _session.IsCaughtUp;
 

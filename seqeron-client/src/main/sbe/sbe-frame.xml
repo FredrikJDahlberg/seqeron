@@ -248,6 +248,9 @@
         <field name="groupId"         id="20059" type="groupId"
                description="The group whose queue the instance reads (A-8); the same on every row of one
                             gatewaySourceId, and fixed for its life (S-8)"/>
+        <field name="maxPayloadLength" id="20063" type="uint16"
+               description="The longest payload the instance publishes, 1 to 8874 (T-4); the same on every row of one
+                            gatewaySourceId"/>
     </sbe:message>
 
     <sbe:message name="GatewayStarted" id="19"
@@ -285,6 +288,8 @@
                description="1 if this application takes part in snapshot rounds, else 0"/>
         <field name="groupId"             id="20059" type="groupId"
                description="The group whose queue the replicas read (A-8), fixed for the source's life (S-8)"/>
+        <field name="maxPayloadLength"    id="20063" type="uint16"
+               description="The longest payload a replica publishes, 1 to 8874 (T-4)"/>
     </sbe:message>
 
     <sbe:message name="SnapshotRequested" id="26"

@@ -418,10 +418,16 @@ Attribute to field: a gateway's `name`/`id`/`sourceId`/`rank` are
 `gatewayName`/`gatewayId`/`gatewaySourceId`/`preferenceRank`; an application's `name`/`sourceId` are
 `applicationName`/`applicationSourceId`; a protocol's `payloadId`/`version`/`name` are
 `payloadId`/`protocolVersion`/`protocolName`. A gateway's or application's optional `snapshot`
-(default `false`) is `snapshot`, and `<snapshots interval>` and `<snapshots bytes>` (default 0) are `intervalSeconds` and `bytes`. A group's `name` is
+(default `false`) is `snapshot`, its optional `maxPayload` and `schemas` give `maxPayloadLength` (**T-4**), and `<snapshots interval>` and `<snapshots bytes>` (default 0) are `intervalSeconds` and `bytes`. A group's `name` is
 the `groupNames` slot its `id` selects (§7.1), and a gateway's or application's `group` is the
 `groupId` of the group it names. A gateway's `remaining` is computed by the loader from the row count of
 its section. An application row has no `id` or `rank` because applications are not elected.
+
+`schemas` is a space-separated list of SBE schema files, each relative to the document. The loader takes the longest
+message any of them allows: the `messageHeader`, the root block, every group at its `numInGroup` type's `maxValue` and
+every variable-length field at its `length` type's. It rounds that up to 256, 512, 1024, 2048, 4096 or 8874. A row's
+`maxPayloadLength` is the larger of this and its `maxPayload`, and 8874 if it has neither. The files are the loader's
+input only: neither the document's `schemas` nor any schema reaches the log, and the cluster still decodes no payload.
 
 | constraint | enforced by |
 | --- | --- |
@@ -433,11 +439,13 @@ its section. An application row has no `id` or `rank` because applications are n
 | unique within their section: gateway `id` and `name`, application `name` and `sourceId`, `payloadId`, group `id` and `name` | schema (identity constraints) |
 | `<groups>` non-empty; `<gateways>`, `<applications>` and `<protocols>` optional | schema |
 | group `id` 1–16 (`MAX_GROUPS`, §12) | schema |
+| `maxPayload` 1–8874 (`MAX_PAYLOAD_LENGTH`, §12) | schema |
+| every file in `schemas` is a valid SBE schema whose longest message is at most 8874 bytes | loader |
 | every gateway and application has a `group`, naming a declared group | schema (key/keyref) |
 | exactly one `rank="0"` per gateway `sourceId` | loader |
 | no `sourceId` is `clusterctl`'s, 2 (§5) | loader |
 | no application `sourceId` equals a gateway `sourceId` | loader |
-| every row of one gateway `sourceId` has the same `snapshot` and `group` | loader |
+| every row of one gateway `sourceId` has the same `snapshot`, `group` and `maxPayloadLength` | loader |
 | `<snapshots>` has a row with `snapshot="true"`, and no row without | loader |
 
 The loader MUST validate against the schema in its own artifact and MUST ignore any schema location
@@ -571,12 +579,12 @@ synthesized templates' blocks include the 44-byte header composite.
 | `ClusterStarted` | 10 | 8 | 62 | `correlationId` int64 |
 | `ClusterStopped` | 11 | 8 | 62 | `correlationId` int64 |
 | `ClusterHeartbeat` | 16 | 44 | 52 | none |
-| `GatewayRegistered` | 17 | 45 | 99 | `remaining` uint16, `gatewayId` int32, `gatewaySourceId` int32, `gatewayName` char[32], `preferenceRank` uint8, `snapshot` uint8, `groupId` uint8 |
+| `GatewayRegistered` | 17 | 47 | 101 | `remaining` uint16, `gatewayId` int32, `gatewaySourceId` int32, `gatewayName` char[32], `preferenceRank` uint8, `snapshot` uint8, `groupId` uint8, `maxPayloadLength` uint16 |
 | `GatewayActive` | 18 | 48 | 56 | `gatewayId` int32 |
 | `GatewayStarted` | 19 | 8 | 62 | `gatewayId` int32, `firstConnectionId` int32 |
 | `PayloadIdRegistered` | 23 | 36 | 90 | `payloadId` uint16, `protocolVersion` uint16, `protocolName` char[32] |
 | `GatewayActivationRequested` | 24 | 4 | 58 | `gatewayId` int32 |
-| `ApplicationRegistered` | 25 | 38 | 92 | `applicationSourceId` int32, `applicationName` char[32], `snapshot` uint8, `groupId` uint8 |
+| `ApplicationRegistered` | 25 | 40 | 94 | `applicationSourceId` int32, `applicationName` char[32], `snapshot` uint8, `groupId` uint8, `maxPayloadLength` uint16 |
 | `SnapshotRequested` | 26 | 8 | 62 | `correlationId` int64 |
 | `SnapshotEnd` | 28 | 28 | 82 | `round` int64, `recordCount` int32, `length` int64, `crc32c` uint32, `formatVersion` uint32 |
 | `SnapshotPolicyRegistered` | 29 | 12 | 66 | `intervalSeconds` uint32, `bytes` int64 |
@@ -621,6 +629,8 @@ Field semantics:
 - `groupId`: a group's identity, 1–16; bit `groupId` − 1 of `groupMask` names it. On
   `GatewayRegistered` and `ApplicationRegistered`, the group whose queue the instance reads (**A-8**), the
   same on every row of one `gatewaySourceId`.
+- `maxPayloadLength`: the longest payload the source's instances publish, 1–8874 (**T-4**), the same on every row of
+  one `gatewaySourceId`.
 - `groupNames`: the whole group table, sixteen 32-byte slots; slot *g* − 1 is group *g*'s name, as
   `gatewayName`, and a slot whose byte 0 is `0x00` declares no group. At least one slot declares a group
   (**S-8**). Producers name groups by these names (**A-9**).
@@ -1045,7 +1055,7 @@ encoded length is 8 + block. None has var-data or repeating groups.
 | `Replaying` | 7 | 32 | `clientId` int64, `requestId` int64, `replaySessionId` int64, `catchUpPosition` int64 |
 | `ReplayPending` | 8 | 16 | `clientId` int64, `requestId` int64 |
 | `QueueRequest` | 9 | 52 | `clientId` int64, `requestId` int64, `sourceId` int32, `gatewayName` char[32] |
-| `QueueResolved` | 10 | 20 | `clientId` int64, `requestId` int64, `queueId` int32 |
+| `QueueResolved` | 10 | 22 | `clientId` int64, `requestId` int64, `queueId` int32, `maxPayloadLength` uint16 |
 | `SnapshotRound` | 11 | 16 | `round` int64, `clusterSeqNo` int64 |
 | `SnapshotJoined` | 12 | 20 | `clientId` int64, `sourceId` int32, `round` int64 |
 | `SnapshotConfirmed` | 13 | 20 | `clientId` int64, `sourceId` int32, `round` int64 |
@@ -1055,6 +1065,7 @@ encoded length is 8 + block. None has var-data or repeating groups.
 - `requestId`: echoed in every reply.
 - `fromPosition`: the position to resume the active recording at, or `FROM_START` = −1 for its start.
 - `queueId`: a `groupId`, 1–16 (**R-5**).
+- `maxPayloadLength`: that of the latest row naming the instance (**T-4**); 8874 to a request that names none.
 - `cutClusterSeqNo`: the `clusterSeqNo` of the snapshot cut a restore replays from, `fromPosition` then being
   only a hint at where it is; `NO_CUT` = −1 on every other request.
 - `round`: a round's number, as `SnapshotStarted.round`. `SnapshotRound` is addressed to no client: every
@@ -1169,6 +1180,16 @@ A change starts here, is made in all three, and is a wire change (**V-3**).
 > condition 1 is the backstop. The refusal is local and permanent: it is not back-pressure and MUST
 > NOT be reported as retryable. What the producer does with the refused message is its own concern
 > (**P-0**).
+
+> **T-4.** A topology row's `maxPayloadLength` is the longest payload its instances publish. A façade MUST refuse a
+> longer one, as **T-3** refuses, and sizes its confirmed-ingress copies (**A-4**) by it. The limit in force is never
+> below the longest body among the events the façade publishes itself (`SnapshotEnd`'s 28 bytes), which each
+> implementation takes from the compiled codecs. A `ConnectionOpened` body, 2 bytes and its `connectionData`, counts
+> against it.
+
+The replayer hands an instance its row's limit in the `QueueResolved` (**R-6**), so it holds from start to exit: a row a
+later load changes reaches an instance when it restarts. The sequencer does not check it. A reply carries the
+requester's `sourceId`, so a frame does not say whose limit applies.
 
 The encode methods are `SystemFrame.wrap`/`wrapPayload` (Java), `SystemFrame.Wrap`/`WrapPayload` (C#) and
 `publishPayload`/`publishSystem` (C++). They report refusal as a return value, not an exception, because several callers run inside
@@ -1507,7 +1528,7 @@ Host → client, stream 303:
 
 | message | fields | meaning |
 | --- | --- | --- |
-| `GroupsResolved` | repeating `name`, `groupId`, `mask` | the `GroupDirectory`, once, before the first `Gate` or `Role` |
+| `GroupsResolved` | `maxPayloadLength`, then repeating `name`, `groupId`, `mask` | the façade's payload limit (**T-4**) and the `GroupDirectory`, once, before the first `Gate` or `Role` |
 | `RestoreRecord` | `recordIndex`, `formatVersion`, `data` | one `onRestore` call, in call order; `recordIndex` 0 means clear state. No records means start empty (**H-7**) |
 | `Payload` | `clusterSeqNo`, `groupSeqNo`, `sourceId`, `connectionId`, `groupMask`, `sourceSessionId`, `clusterTimestampNs`, `receiveTimeNs`, `position`, `payloadId`, then the payload bytes with their own `MessageHeader` | `onSequenced`: one application payload, with what the façade's `Payload` exposes |
 | `Connection` | `connectionId`, `opened`, `data` | Gateway only: `onConnectionOpened` / `onConnectionClosed` |
@@ -1570,8 +1591,8 @@ concern the listener apply unchanged.
   neither the stub nor the host resends it (**A-10**).
   `Declined` is retryable: the stub's mirror says the gate is shut or ingress held (**H-16**), the command window is
   full (**H-5**), or stream 304 is back-pressured or not yet connected. `Refused` is final and is the stub's own
-  check, the direct façade's local ones: a payload above `MAX_PAYLOAD_LENGTH`, a retired `payloadId`, a `groupMask`
-  naming a group `GroupsResolved` lacks. The caller retries as against a direct façade, and a `Declined` `Reply`
+  check, the direct façade's local ones: a payload above `GroupsResolved`'s `maxPayloadLength`, a retired `payloadId`, a
+  `groupMask` naming a group `GroupsResolved` lacks. The caller retries as against a direct façade, and a `Declined` `Reply`
   releases its dispatch (**A-2**) as a failed reply offer does there.
   `openConnection` takes its id from the stub: ids start at the last `Role`'s `firstConnectionId` and count up, as
   the façade allocates them. The stub returns `NO_CONNECTION` when its mirror says it is not serving, the command

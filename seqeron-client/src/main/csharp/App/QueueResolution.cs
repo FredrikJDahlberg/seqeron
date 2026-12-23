@@ -50,6 +50,9 @@ internal sealed class QueueResolution
     /// <summary>The group whose queue this instance reads, or <see cref="Unresolved"/>.</summary>
     internal int GroupId { get; private set; } = Unresolved;
 
+    /// <summary>The <c>maxPayloadLength</c> of this instance's row, once <see cref="GroupId"/> is resolved.</summary>
+    internal int MaxPayloadLength { get; private set; }
+
     /// <summary>The id the next reply must carry to count.</summary>
     internal long RequestId { get; private set; }
 
@@ -97,6 +100,7 @@ internal sealed class QueueResolution
             if (_resolved.ClientId == _actions.ClientId && _resolved.RequestId == RequestId)
             {
                 GroupId = _resolved.QueueId;
+                MaxPayloadLength = _resolved.MaxPayloadLength;
             }
         }
         else if (_header.TemplateId == Replay.ReplayPending.TemplateId)

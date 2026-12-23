@@ -38,6 +38,7 @@ final class QueueResolution {
     private long requestId;
     private long lastRequestMs;
     private int groupId = UNRESOLVED;
+    private int maxPayloadLength;
 
     QueueResolution(final Actions actions) {
         this.actions = actions;
@@ -75,6 +76,7 @@ final class QueueResolution {
             resolved.wrap(buffer, bodyOffset, header.blockLength(), header.version());
             if (resolved.clientId() == actions.clientId() && resolved.requestId() == requestId) {
                 groupId = resolved.queueId();
+                maxPayloadLength = resolved.maxPayloadLength();
             }
         } else if (header.templateId() == ReplayPendingDecoder.TEMPLATE_ID) {
             pending.wrap(buffer, bodyOffset, header.blockLength(), header.version());
@@ -87,6 +89,11 @@ final class QueueResolution {
     /** The group whose queue this instance reads, or {@link #UNRESOLVED}. */
     int groupId() {
         return groupId;
+    }
+
+    /** The {@code maxPayloadLength} of this instance's row, once {@link #groupId()} is resolved. */
+    int maxPayloadLength() {
+        return maxPayloadLength;
     }
 
     /** The id the next reply must carry to count. */

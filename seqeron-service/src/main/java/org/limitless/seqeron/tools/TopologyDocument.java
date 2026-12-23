@@ -33,10 +33,11 @@ public record TopologyDocument(List<GroupRow> groups, List<TopologyRow> gateways
 
     /** One list row: an elected gateway pair's instance. */
     public record TopologyRow(String gatewayName, int gatewayId, int gatewaySourceId, int preferenceRank, int groupId,
-                              boolean snapshot) { }
+                              boolean snapshot, int maxPayloadLength) { }
 
     /** One co-located application: the producer kind that is not elected (§5). */
-    public record ApplicationRow(String applicationName, int sourceId, int groupId, boolean snapshot) { }
+    public record ApplicationRow(String applicationName, int sourceId, int groupId, boolean snapshot,
+                                 int maxPayloadLength) { }
 
     /** The {@code <snapshots>} element; {@code null} in a document without one, which starts no round. */
     public record SnapshotPolicy(long intervalSeconds, long bytes) { }
@@ -51,7 +52,8 @@ public record TopologyDocument(List<GroupRow> groups, List<TopologyRow> gateways
 
     /**
      * Reads {@code file}, validated against the packaged {@code topology.xsd} as it parses and then against
-     * the two checks a row cannot make about itself.
+     * the two checks a row cannot make about itself. The SBE schemas its rows name are read too, each path relative to
+     * {@code file}.
      * @throws SAXParseException        the document does not satisfy the schema — carries line and column
      * @throws IllegalArgumentException the document is well-formed and schema-valid but not a deployment
      */
@@ -70,13 +72,15 @@ public record TopologyDocument(List<GroupRow> groups, List<TopologyRow> gateways
             gateways.add(new TopologyRow(row.getAttribute("name"), Integer.parseInt(row.getAttribute("id")),
                                          Integer.parseInt(row.getAttribute("sourceId")),
                                          Integer.parseInt(row.getAttribute("rank")),
-                                         groupIds.get(row.getAttribute("group")), snapshot(row)));
+                                         groupIds.get(row.getAttribute("group")), snapshot(row),
+                                         maxPayload(row, file)));
         }
         final List<ApplicationRow> applications = new ArrayList<>();
         for (final Element row : childElements(root, "applications", "application")) {
             applications.add(new ApplicationRow(row.getAttribute("name"),
                                                 Integer.parseInt(row.getAttribute("sourceId")),
-                                                groupIds.get(row.getAttribute("group")), snapshot(row)));
+                                                groupIds.get(row.getAttribute("group")), snapshot(row),
+                                                maxPayload(row, file)));
         }
         final List<ProtocolRow> protocols = new ArrayList<>();
         for (final Element row : childElements(root, "protocols", "protocol")) {
@@ -111,6 +115,25 @@ public record TopologyDocument(List<GroupRow> groups, List<TopologyRow> gateways
     private static boolean snapshot(final Element row) {
         final String value = row.getAttribute("snapshot");
         return "true".equals(value) || "1".equals(value);
+    }
+
+    /**
+     * The larger of a row's {@code maxPayload} and what its {@code schemas} need; the protocol's limit if it has
+     * neither.
+     */
+    private static int maxPayload(final Element row, final File file) {
+        final String value = row.getAttribute("maxPayload");
+        final String schemas = row.getAttribute("schemas").strip();
+        if (value.isEmpty() && schemas.isEmpty()) {
+            return FrameLayer.MAX_PAYLOAD_LENGTH;
+        }
+        int limit = value.isEmpty() ? 0 : Integer.parseInt(value);
+        if (!schemas.isEmpty()) {
+            for (final String schema : schemas.split("\\s+")) {
+                limit = Math.max(limit, PayloadLimit.of(file.toPath().resolveSibling(schema).toFile()));
+            }
+        }
+        return limit;
     }
 
     /**
@@ -171,8 +194,9 @@ public record TopologyDocument(List<GroupRow> groups, List<TopologyRow> gateways
     /**
      * The checks the XSD cannot make about rows' relations: exactly one rank-0 per gateway {@code sourceId},
      * no §5-reserved {@code sourceId}, no application {@code sourceId} a gateway row claims — which
-     * <b>S-6</b> would otherwise silently refuse frame by frame at run time — one {@code snapshot} value and one
-     * group per gateway {@code sourceId}, and under {@code <snapshots>} a participating row and no other kind.
+     * <b>S-6</b> would otherwise silently refuse frame by frame at run time — one {@code snapshot} value, one
+     * group and one {@code maxPayload} per gateway {@code sourceId}, and under {@code <snapshots>} a
+     * participating row and no other kind.
      */
     private static void validate(final List<TopologyRow> rows, final List<ApplicationRow> applications,
                                  final SnapshotPolicy snapshots) {
@@ -202,6 +226,11 @@ public record TopologyDocument(List<GroupRow> groups, List<TopologyRow> gateways
                 if (other.gatewaySourceId() == row.gatewaySourceId() && other.groupId() != row.groupId()) {
                     throw new IllegalArgumentException("sourceId " + row.gatewaySourceId() + ": " + row.gatewayName() +
                                                        " and " + other.gatewayName() + " disagree on group");
+                }
+                if (other.gatewaySourceId() == row.gatewaySourceId() &&
+                    other.maxPayloadLength() != row.maxPayloadLength()) {
+                    throw new IllegalArgumentException("sourceId " + row.gatewaySourceId() + ": " + row.gatewayName() +
+                                                       " and " + other.gatewayName() + " disagree on maxPayload");
                 }
             }
             participating |= row.snapshot();

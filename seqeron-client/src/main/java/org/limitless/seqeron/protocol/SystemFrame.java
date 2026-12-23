@@ -1,5 +1,6 @@
 package org.limitless.seqeron.protocol;
 
+import java.util.stream.IntStream;
 import org.agrona.DirectBuffer;
 import org.agrona.MutableDirectBuffer;
 import org.limitless.seqeron.sbe.frame.ApplicationRegisteredEncoder;
@@ -130,6 +131,18 @@ public final class SystemFrame {
             default -> NOT_INGRESS_LEGAL;
         };
     }
+
+    /**
+     * The longest body among the events a façade publishes itself, a {@code ConnectionOpened} counted without its
+     * data: the least a client must be able to send, whatever its row's {@code maxPayloadLength} says (T-4).
+     */
+    public static final int MAX_FACADE_BODY_LENGTH =
+        IntStream
+            .of(SnapshotEndEncoder.BLOCK_LENGTH, ApplicationStartedEncoder.BLOCK_LENGTH,
+                GatewayStartedEncoder.BLOCK_LENGTH, ConnectionClosedEncoder.BLOCK_LENGTH,
+                ConnectionOpenedEncoder.BLOCK_LENGTH + ConnectionOpenedEncoder.connectionDataHeaderLength())
+            .max()
+            .getAsInt();
 
     private final MessageHeaderEncoder headerEncoder = new MessageHeaderEncoder();
     private final UnsequencedSystemEncoder systemEncoder = new UnsequencedSystemEncoder();

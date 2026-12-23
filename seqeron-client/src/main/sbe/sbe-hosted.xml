@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
-    The hosted-façade protocol: schema 218.3.
+    The hosted-façade protocol: schema 218.4.
 
     Between a host that runs the real façade and a client stub, on node-local aeron:ipc streams 301 to 304. Never
     sequenced or recorded, and never leaves the node. Every message carries a messageHeader, since a reader checks
@@ -100,6 +100,8 @@
     <!-- Host to client, stream 303 -->
 
     <sbe:message name="GroupsResolved" id="10" description="The GroupDirectory, once, before the first Gate or Role">
+        <field name="maxPayloadLength" id="5" type="uint16"
+               description="The longest payload the façade takes (T-4)"/>
         <group name="groups" id="1" dimensionType="groupSizeEncoding">
             <field name="groupId" id="2" type="int32"/>
             <field name="mask"    id="3" type="int64"/>

@@ -12,6 +12,7 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.limitless.seqeron.protocol.FrameLayer;
 import org.limitless.seqeron.tools.TopologyDocument.GroupRow;
 import org.xml.sax.SAXParseException;
 
@@ -127,6 +128,19 @@ class TopologyDocumentTest {
         assertTrue(topology.protocols().isEmpty());
     }
 
+    @Test
+    @DisplayName("maxPayload is read per row and defaults to the protocol's limit")
+    void readsMaxPayload() throws Exception {
+        final TopologyDocument topology = read(document("""
+                <gateway name="GW-A" group="orders" id="1" sourceId="9" rank="0" maxPayload="512"/>
+                <gateway name="GW-B" group="orders" id="2" sourceId="9" rank="1" maxPayload="512"/>""", """
+                <application name="probe" group="orders" sourceId="8" maxPayload="1"/>
+                <application name="other" group="orders" sourceId="7"/>""", null));
+        assertEquals(512, topology.gateways().get(1).maxPayloadLength());
+        assertEquals(1, topology.applications().get(0).maxPayloadLength());
+        assertEquals(FrameLayer.MAX_PAYLOAD_LENGTH, topology.applications().get(1).maxPayloadLength());
+    }
+
     // ── refused by topology.xsd ───────────────────────────────────────────────────────────────────────
 
     @Test
@@ -148,6 +162,42 @@ class TopologyDocumentTest {
     void noGroupIsRefused() {
         refusedBySchema(document(null, GATEWAY_PAIR, null, null, null));
         refusedBySchema(document("", GATEWAY_PAIR, null, null, null));
+    }
+
+    @Test
+    @DisplayName("schemas gives a row the size its longest message needs, read beside the document")
+    void readsSchemas() throws Exception {
+        Files.writeString(dir.resolve("orders.xml"), PayloadLimitTest.schema("""
+                <sbe:message name="Order" id="1"><field name="a" id="1" type="Text300"/></sbe:message>"""));
+        Files.writeString(dir.resolve("ticks.xml"), PayloadLimitTest.schema("""
+                <sbe:message name="Tick" id="1"><field name="a" id="1" type="uint64"/></sbe:message>"""));
+        final List<TopologyDocument.ApplicationRow> rows = read(document(null, """
+                <application name="a" group="orders" sourceId="8" schemas="orders.xml"/>
+                <application name="b" group="orders" sourceId="9" schemas="ticks.xml orders.xml"/>
+                <application name="c" group="orders" sourceId="10" schemas="ticks.xml"/>
+                <application name="d" group="orders" sourceId="11" schemas="ticks.xml" maxPayload="700"/>
+                <application name="e" group="orders" sourceId="12" schemas="orders.xml" maxPayload="9"/>""", null))
+            .applications();
+        assertEquals(List.of(512, 512, 256, 700, 512),
+                     rows.stream().map(TopologyDocument.ApplicationRow::maxPayloadLength).toList());
+    }
+
+    @Test
+    @DisplayName("a schemas attribute naming no file, or a missing one, is refused")
+    void schemasWithoutAFileAreRefused() {
+        refusedBySchema(document(null, """
+                <application name="probe" group="orders" sourceId="8" schemas=" "/>""", null));
+        assertRefused(document(null, """
+                <application name="probe" group="orders" sourceId="8" schemas="absent.xml"/>""", null), "absent.xml");
+    }
+
+    @Test
+    @DisplayName("a maxPayload no frame can carry, or none at all, is refused")
+    void maxPayloadOutOfRangeIsRefused() {
+        refusedBySchema(document(GATEWAY_PAIR, """
+                <application name="probe" group="orders" sourceId="8" maxPayload="0"/>""", null));
+        refusedBySchema(document(GATEWAY_PAIR, """
+                <application name="probe" group="orders" sourceId="8" maxPayload="8875"/>""", null));
     }
 
     @Test
@@ -358,6 +408,14 @@ class TopologyDocumentTest {
         assertRefused(document("""
                 <gateway name="GW-A" group="orders" id="1" sourceId="9" rank="0" snapshot="true"/>
                 <gateway name="GW-B" group="orders" id="2" sourceId="9" rank="1"/>""", null, null), "disagree on snapshot");
+    }
+
+    @Test
+    @DisplayName("a standby takes the payloads its primary does")
+    void gatewayPairDisagreeingOnMaxPayloadIsRefused() {
+        assertRefused(document("""
+                <gateway name="GW-A" group="orders" id="1" sourceId="9" rank="0" maxPayload="512"/>
+                <gateway name="GW-B" group="orders" id="2" sourceId="9" rank="1"/>""", null, null), "disagree on maxPayload");
     }
 
     @Test

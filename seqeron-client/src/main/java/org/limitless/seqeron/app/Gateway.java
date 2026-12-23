@@ -278,8 +278,14 @@ public final class Gateway implements AutoCloseable {
      * @param offset         where they start in {@code connectionData}
      * @param length         how many there are
      * @return the connection's id, or {@link #NO_CONNECTION} if this instance is not serving
+     * @throws IllegalArgumentException if the data and its 2-byte length are above {@link #maxPayloadLength()}
      */
     public int openConnection(final DirectBuffer connectionData, final int offset, final int length) {
+        if (lifecycle.isServing() &&
+            ConnectionOpenedEncoder.connectionDataHeaderLength() + length > session.maxPayloadLength()) {
+            throw new IllegalArgumentException("connection data of " + length + " bytes does not fit maxPayload " +
+                                               session.maxPayloadLength());
+        }
         final byte[] data = new byte[length];
         connectionData.getBytes(offset, data, 0, length);
         return connections.open(data);
@@ -350,6 +356,14 @@ public final class Gateway implements AutoCloseable {
     /** This instance's list row, or {@link #UNRESOLVED} until a row names it. */
     public int gatewayId() {
         return lifecycle.gatewayId();
+    }
+
+    /**
+     * The longest payload a publish takes: the topology row's {@code maxPayload}, or what seqeron's own events need if
+     * that is more. 0 until the Replayer has answered; a longer payload is {@code REFUSED}.
+     */
+    public int maxPayloadLength() {
+        return session.maxPayloadLength();
     }
 
     public boolean isCaughtUp() {

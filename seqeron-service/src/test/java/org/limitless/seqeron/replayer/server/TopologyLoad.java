@@ -64,6 +64,11 @@ final class TopologyLoad {
     }
 
     TopologyLoad gatewayRow(final int gatewayId, final int gatewaySourceId, final String name, final int groupId) {
+        return gatewayRow(gatewayId, gatewaySourceId, name, groupId, FrameLayer.MAX_PAYLOAD_LENGTH);
+    }
+
+    TopologyLoad gatewayRow(final int gatewayId, final int gatewaySourceId, final String name, final int groupId,
+                            final int maxPayloadLength) {
         new GatewayRegisteredEncoder()
             .wrap(body, 0)
             .remaining(1) // not the last row, so no bootstrap designation follows
@@ -72,17 +77,23 @@ final class TopologyLoad {
             .gatewayName(name)
             .preferenceRank((short)0)
             .snapshot((short)0)
-            .groupId((short)groupId);
+            .groupId((short)groupId)
+            .maxPayloadLength(maxPayloadLength);
         return submitSystem(SystemFrame.GATEWAY_REGISTERED, GatewayRegisteredEncoder.BLOCK_LENGTH);
     }
 
     TopologyLoad applicationRow(final int sourceId, final int groupId) {
+        return applicationRow(sourceId, groupId, FrameLayer.MAX_PAYLOAD_LENGTH);
+    }
+
+    TopologyLoad applicationRow(final int sourceId, final int groupId, final int maxPayloadLength) {
         new ApplicationRegisteredEncoder()
             .wrap(body, 0)
             .applicationSourceId(sourceId)
             .applicationName("app-" + sourceId)
             .snapshot((short)0)
-            .groupId((short)groupId);
+            .groupId((short)groupId)
+            .maxPayloadLength(maxPayloadLength);
         return submitSystem(SystemFrame.APPLICATION_REGISTERED, ApplicationRegisteredEncoder.BLOCK_LENGTH);
     }
 

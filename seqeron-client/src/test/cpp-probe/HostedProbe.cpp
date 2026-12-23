@@ -463,9 +463,10 @@ int main(const int argc, char** argv)
             {
                 log("REFUSED retired payloadId");
             }
-            if (application.publish(PROBE_PAYLOAD_ID, oversized.data(), 8875) == protocol::Publish::Refused)
+            const auto tooLong = static_cast<std::uint16_t>(application.maxPayloadLength() + 1);
+            if (application.publish(PROBE_PAYLOAD_ID, oversized.data(), tooLong) == protocol::Publish::Refused)
             {
-                log("REFUSED oversized payload");
+                log("REFUSED oversized payload of %u bytes", tooLong);
             }
         }
         if (checkGroups && application.canPublish())

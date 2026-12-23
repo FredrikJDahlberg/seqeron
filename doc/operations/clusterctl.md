@@ -136,9 +136,26 @@ published.
   `name`, application `name` and `sourceId`, and `payloadId`.
 - The loader (`TopologyDocument`) checks what one row cannot express: exactly one `rank="0"` per gateway
   `sourceId`; no reserved `sourceId` (spec §5); no application `sourceId` a gateway also uses; the same
-  `snapshot` and `group` on every row of one gateway `sourceId`; and `snapshot="true"` on every row when
+  `snapshot`, `group` and payload limit on every row of one gateway `sourceId`; and `snapshot="true"` on every row when
   `<snapshots>` is present, of which there is at least one.
 - A row may carry a `description` attribute for readers of the file; it is not published.
+
+**Payload limit.** A gateway's or application's row may say how long its longest payload is, which sizes its clients'
+copies of unconfirmed messages (spec **T-4**). A client refuses a longer payload. Without either attribute the limit is
+8,874 bytes.
+
+- `schemas="orders.xml common.xml"` names the SBE schemas the source publishes with, relative to the topology file and
+  separated by spaces, so a path holds no space. The command finds their longest message and rounds it up to 256, 512,
+  1,024, 2,048, 4,096 or 8,874 bytes. The files must be beside the topology file where the command runs.
+- A group or variable-length field with no `maxValue` allows 65,534 entries or bytes, more than a frame carries, so the
+  command refuses the schema and names it. Set `maxValue` on the `numInGroup` or `length` type it uses:
+  `<type name="length" primitiveType="uint16" maxValue="200"/>`. The generated Java encoder then refuses a longer value
+  too.
+- `maxPayload="700"` gives the limit in bytes, for a payload that is not SBE. With both attributes the larger applies: a
+  gateway whose connection data is longer than its messages needs `maxPayload` for it, plus 2 bytes.
+
+A new limit reaches a client when it next starts, so when a schema change raises it, load the topology again before
+restarting the clients.
 
 **Checks against the log.** The schema cannot see what is already loaded, and a row the sequencer refuses
 would leave the load partial, so the command checks the file against the default queue before it publishes
@@ -160,7 +177,8 @@ A command that dies holds the topology session until the cluster times its sessi
 **Parsing.** The schema always comes from the jar: a `schemaLocation` in the document is ignored, since a
 document that chose its own schema could choose a weaker one. DOCTYPE declarations are rejected and
 external DTD and schema access is disabled, which blocks external-entity and entity-expansion attacks.
-Anyone who can edit the file already has a shell on the member, but the JDK's defaults are unsafe.
+Anyone who can edit the file already has a shell on the member, but the JDK's defaults are unsafe. The files
+`schemas` names are read by SBE's own parser, which these restrictions do not cover.
 
 **When to run it.** First, before `start` and before any gateway starts: the cluster refuses every other
 command until its groups are active, a `GatewayStarted` that arrives before the list is rejected (spec

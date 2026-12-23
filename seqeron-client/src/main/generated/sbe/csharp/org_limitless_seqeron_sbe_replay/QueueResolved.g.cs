@@ -14,7 +14,7 @@ namespace Org.Limitless.Seqeron.Sbe.Replay
     /// </summary>
     public sealed partial class QueueResolved
     {
-        public const ushort BlockLength = (ushort)20;
+        public const ushort BlockLength = (ushort)22;
         public const ushort TemplateId = (ushort)10;
         public const ushort SchemaId = (ushort)212;
         public const ushort SchemaVersion = (ushort)0;
@@ -221,6 +221,49 @@ namespace Org.Limitless.Seqeron.Sbe.Replay
         }
 
 
+        public const int MaxPayloadLengthId = 20022;
+        public const int MaxPayloadLengthSinceVersion = 0;
+        public const int MaxPayloadLengthDeprecated = 0;
+        public bool MaxPayloadLengthInActingVersion()
+        {
+            return _actingVersion >= MaxPayloadLengthSinceVersion;
+        }
+
+        public const int MaxPayloadLengthOffset = 20;
+
+        public static string MaxPayloadLengthMetaAttribute(MetaAttribute metaAttribute)
+        {
+            switch (metaAttribute)
+            {
+                case MetaAttribute.Epoch: return "";
+                case MetaAttribute.TimeUnit: return "";
+                case MetaAttribute.SemanticType: return "";
+                case MetaAttribute.Presence: return "required";
+            }
+
+            return "";
+        }
+
+        public const ushort MaxPayloadLengthNullValue = (ushort)65535;
+        public const ushort MaxPayloadLengthMinValue = (ushort)0;
+        public const ushort MaxPayloadLengthMaxValue = (ushort)65534;
+
+        /// <summary>
+        /// The row's maxPayloadLength (T-4), or 8874 for the default queue
+        /// </summary>
+        public ushort MaxPayloadLength
+        {
+            get
+            {
+                return _buffer.Uint16GetLittleEndian(_offset + 20);
+            }
+            set
+            {
+                _buffer.Uint16PutLittleEndian(_offset + 20, value);
+            }
+        }
+
+
         public override string ToString()
         {
             var sb = new StringBuilder(100);
@@ -267,6 +310,9 @@ namespace Org.Limitless.Seqeron.Sbe.Replay
             builder.Append('|');
             builder.Append("QueueId=");
             builder.Append(this.QueueId);
+            builder.Append('|');
+            builder.Append("MaxPayloadLength=");
+            builder.Append(this.MaxPayloadLength);
 
             this.Limit = originalLimit;
 

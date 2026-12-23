@@ -268,6 +268,14 @@ public final class Application implements AutoCloseable {
         return sourceId;
     }
 
+    /**
+     * The longest payload a publish takes: the topology row's {@code maxPayload}, or what seqeron's own events need if
+     * that is more. 0 until the Replayer has answered; a longer payload is {@code REFUSED}.
+     */
+    public int maxPayloadLength() {
+        return session.maxPayloadLength();
+    }
+
     public boolean isCaughtUp() {
         return session.isCaughtUp();
     }

@@ -14,7 +14,7 @@ namespace Org.Limitless.Seqeron.Sbe.Frame
     /// </summary>
     public sealed partial class GatewayRegistered
     {
-        public const ushort BlockLength = (ushort)45;
+        public const ushort BlockLength = (ushort)47;
         public const ushort TemplateId = (ushort)17;
         public const ushort SchemaId = (ushort)210;
         public const ushort SchemaVersion = (ushort)0;
@@ -466,6 +466,49 @@ namespace Org.Limitless.Seqeron.Sbe.Frame
         }
 
 
+        public const int MaxPayloadLengthId = 20063;
+        public const int MaxPayloadLengthSinceVersion = 0;
+        public const int MaxPayloadLengthDeprecated = 0;
+        public bool MaxPayloadLengthInActingVersion()
+        {
+            return _actingVersion >= MaxPayloadLengthSinceVersion;
+        }
+
+        public const int MaxPayloadLengthOffset = 45;
+
+        public static string MaxPayloadLengthMetaAttribute(MetaAttribute metaAttribute)
+        {
+            switch (metaAttribute)
+            {
+                case MetaAttribute.Epoch: return "";
+                case MetaAttribute.TimeUnit: return "";
+                case MetaAttribute.SemanticType: return "";
+                case MetaAttribute.Presence: return "required";
+            }
+
+            return "";
+        }
+
+        public const ushort MaxPayloadLengthNullValue = (ushort)65535;
+        public const ushort MaxPayloadLengthMinValue = (ushort)0;
+        public const ushort MaxPayloadLengthMaxValue = (ushort)65534;
+
+        /// <summary>
+        /// The longest payload the instance publishes, 1 to 8874 (T-4); the same on every row of one                             gatewaySourceId
+        /// </summary>
+        public ushort MaxPayloadLength
+        {
+            get
+            {
+                return _buffer.Uint16GetLittleEndian(_offset + 45);
+            }
+            set
+            {
+                _buffer.Uint16PutLittleEndian(_offset + 45, value);
+            }
+        }
+
+
         public override string ToString()
         {
             var sb = new StringBuilder(100);
@@ -529,6 +572,9 @@ namespace Org.Limitless.Seqeron.Sbe.Frame
             builder.Append('|');
             builder.Append("GroupId=");
             builder.Append(this.GroupId);
+            builder.Append('|');
+            builder.Append("MaxPayloadLength=");
+            builder.Append(this.MaxPayloadLength);
 
             this.Limit = originalLimit;
 

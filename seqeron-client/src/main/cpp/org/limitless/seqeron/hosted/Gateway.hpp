@@ -90,13 +90,14 @@ class Gateway : public detail::ClientLink<Gateway<Listener>, Listener>
      * Takes one connection into the cluster's view of this gateway, under the next id from the last Role (H-4).
      *
      * @param connectionData what onConnectionOpened will carry, or null
-     * @param length         its length
+     * @param length         its length; NO_CONNECTION for good if it is above maxPayloadLength() less the 2 bytes of its
+     *                       own length
      * @return the connection's id, or NO_CONNECTION while not serving, with the window full, or with stream 304
      *         back-pressured: retry it while canAccept()
      */
     std::int32_t openConnection(const char* connectionData, const std::size_t length)
     {
-        if (!canAccept() || length > protocol::MAX_PAYLOAD_LENGTH)
+        if (!canAccept() || length + sizeof(std::uint16_t) > this->maxPayloadLength())
         {
             return NO_CONNECTION;
         }

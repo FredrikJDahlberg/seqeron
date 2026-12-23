@@ -1,10 +1,13 @@
 package org.limitless.seqeron.sequencer.client;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
@@ -101,6 +104,57 @@ class PendingSendsTest {
         assertEquals(0, pending.size());
         assertEquals(0, pending.missing());
         assertFalse(pending.isFaulted());
+    }
+
+    @Test
+    @DisplayName("copies sized to the longest body stay whole beside each other, and are resent as they were sent")
+    void copiesAtTheLimitDoNotOverlap() {
+        final int limit = 33; // the slot rounds up to 64 bytes
+        final PendingSends sized = new PendingSends(3, limit);
+        final IngressPublisher publisher = new IngressPublisher(sized);
+        final List<byte[]> sent = new ArrayList<>();
+        final long[] term = { 1 };
+        final IngressSender recorder = new IngressSender() {
+            @Override
+            public boolean send(final DirectBuffer sentFrame, final int length) {
+                final byte[] copy = new byte[length - FrameLayer.MIN_INGRESS_LENGTH];
+                sentFrame.getBytes(FrameLayer.MIN_INGRESS_LENGTH, copy);
+                sent.add(copy);
+                return true;
+            }
+
+            @Override
+            public long clusterSessionId() {
+                return OWN;
+            }
+
+            @Override
+            public long leadershipTermId() {
+                return term[0];
+            }
+        };
+        for (int n = 1; n <= 3; n++) {
+            final byte[] bytes = new byte[limit];
+            Arrays.fill(bytes, (byte)n);
+            publisher.publishPayload(recorder, 1, 2, PAYLOAD_ID, 1, new UnsafeBuffer(bytes), limit);
+        }
+
+        term[0] = 2;
+        sized.onLeadershipChanged(2);
+        assertEquals(3, sized.resendMissing(recorder));
+        for (int n = 0; n < 3; n++) {
+            assertArrayEquals(sent.get(n), sent.get(3 + n), "frame " + (n + 1));
+        }
+    }
+
+    @Test
+    @DisplayName("the limit cannot change while a frame is pending")
+    void limitIsFixedWhileAFrameIsPending() {
+        send(OWN, 1, 1);
+        assertThrows(IllegalStateException.class, () -> pending.setMaxBodyLength(64));
+        arrive(OWN, 1);
+        pending.setMaxBodyLength(64);
+        assertEquals(64, pending.maxBodyLength());
     }
 
     @Test

@@ -1,5 +1,6 @@
 package org.limitless.seqeron.sequencer.client;
 
+import org.agrona.BitUtil;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.limitless.seqeron.protocol.FrameLayer;
@@ -56,12 +57,13 @@ import org.limitless.seqeron.sbe.frame.UnsequencedSystemDecoder;
  * {@code Sequencer/Client/PendingSends.cs}; keep the two in step.
  */
 public final class PendingSends implements IngressTracker {
-    private static final int SLOT_LENGTH = FrameLayer.MAX_INGRESS_LENGTH;
     private static final int NO_TERM = -1;
     private static final long NO_SESSION = -1;
 
     private final int capacity;
-    private final UnsafeBuffer frames;
+    private int maxBodyLength;
+    private int slotLength;
+    private UnsafeBuffer frames;
     private final int[] lengths;
     private final long[] sessionIds;
     private final long[] termIds;
@@ -88,12 +90,37 @@ public final class PendingSends implements IngressTracker {
      * @param capacity frames that may be pending at once; each holds one {@code MAX_INGRESS_LENGTH} copy
      */
     public PendingSends(final int capacity) {
+        this(capacity, FrameLayer.MAX_PAYLOAD_LENGTH);
+    }
+
+    /**
+     * The same for frames of at most {@code maxBodyLength}.
+     *
+     * @param capacity      frames that may be pending at once
+     * @param maxBodyLength the longest payload or system event body a frame carries, which sizes each copy
+     */
+    public PendingSends(final int capacity, final int maxBodyLength) {
         this.capacity = capacity;
-        frames = new UnsafeBuffer(new byte[capacity * SLOT_LENGTH]);
+        setMaxBodyLength(maxBodyLength);
         lengths = new int[capacity];
         sessionIds = new long[capacity];
         termIds = new long[capacity];
         lost = new boolean[capacity];
+    }
+
+    /** Sizes the copies for frames of at most {@code maxBodyLength}; only while nothing is pending. */
+    public void setMaxBodyLength(final int maxBodyLength) {
+        if (size > 0) {
+            throw new IllegalStateException(size + " frames are pending");
+        }
+        this.maxBodyLength = maxBodyLength;
+        slotLength = BitUtil.align(FrameLayer.MIN_INGRESS_LENGTH + maxBodyLength, Long.BYTES);
+        frames = new UnsafeBuffer(new byte[capacity * slotLength]);
+    }
+
+    @Override
+    public int maxBodyLength() {
+        return maxBodyLength;
     }
 
     /** Check before sending: a frame that cannot be tracked must not be sent. */
@@ -115,7 +142,7 @@ public final class PendingSends implements IngressTracker {
             return;
         }
         final int slot = slot(size);
-        frames.putBytes(slot * SLOT_LENGTH, frame, 0, length);
+        frames.putBytes(slot * slotLength, frame, 0, length);
         lengths[slot] = length;
         sessionIds[slot] = clusterSessionId;
         termIds[slot] = leadershipTermId;
@@ -166,7 +193,7 @@ public final class PendingSends implements IngressTracker {
                 dropHead();
                 continue;
             }
-            resendView.wrap(frames, head * SLOT_LENGTH, lengths[head]);
+            resendView.wrap(frames, head * slotLength, lengths[head]);
             if (!sender.send(resendView, lengths[head])) {
                 break;
             }
@@ -298,7 +325,7 @@ public final class PendingSends implements IngressTracker {
     }
 
     private boolean isApplicationStarted(final int slot) {
-        final int base = slot * SLOT_LENGTH;
+        final int base = slot * slotLength;
         return messageHeader.wrap(frames, base).templateId() == UnsequencedSystemDecoder.TEMPLATE_ID &&
             frameHeader.wrap(frames, base + MessageHeaderDecoder.ENCODED_LENGTH).payloadId() ==
             SystemFrame.APPLICATION_STARTED;
@@ -306,7 +333,7 @@ public final class PendingSends implements IngressTracker {
 
     /** The two families' headers share their layout (F-3), so one decoder reads either one's id at offset 16. */
     private boolean matches(final int slot, final SequencedEvent event) {
-        final int base = slot * SLOT_LENGTH;
+        final int base = slot * slotLength;
         final boolean system = messageHeader.wrap(frames, base).templateId() == UnsequencedSystemDecoder.TEMPLATE_ID;
         final int id = frameHeader.wrap(frames, base + MessageHeaderDecoder.ENCODED_LENGTH).payloadId();
         final int bodyLength = lengths[slot] - FrameLayer.MIN_INGRESS_LENGTH;
@@ -328,7 +355,7 @@ public final class PendingSends implements IngressTracker {
         final int from = head;
         final int to = slot(size);
         if (to != from) {
-            frames.putBytes(to * SLOT_LENGTH, frames, from * SLOT_LENGTH, lengths[from]);
+            frames.putBytes(to * slotLength, frames, from * slotLength, lengths[from]);
             lengths[to] = lengths[from];
         }
         sessionIds[to] = clusterSessionId;
@@ -343,7 +370,7 @@ public final class PendingSends implements IngressTracker {
         for (int i = index; i < size - 1; i++) {
             final int to = slot(i);
             final int from = slot(i + 1);
-            frames.putBytes(to * SLOT_LENGTH, frames, from * SLOT_LENGTH, lengths[from]);
+            frames.putBytes(to * slotLength, frames, from * slotLength, lengths[from]);
             lengths[to] = lengths[from];
             sessionIds[to] = sessionIds[from];
             termIds[to] = termIds[from];
@@ -358,7 +385,7 @@ public final class PendingSends implements IngressTracker {
         for (int i = index; i > 0; i--) {
             final int to = slot(i);
             final int from = slot(i - 1);
-            frames.putBytes(to * SLOT_LENGTH, frames, from * SLOT_LENGTH, lengths[from]);
+            frames.putBytes(to * slotLength, frames, from * slotLength, lengths[from]);
             lengths[to] = lengths[from];
             sessionIds[to] = sessionIds[from];
             termIds[to] = termIds[from];

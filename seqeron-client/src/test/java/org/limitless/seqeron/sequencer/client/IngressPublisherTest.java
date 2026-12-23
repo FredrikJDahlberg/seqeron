@@ -77,6 +77,11 @@ class IngressPublisherTest {
         }
 
         @Override
+        public int maxBodyLength() {
+            return FrameLayer.MAX_PAYLOAD_LENGTH;
+        }
+
+        @Override
         public boolean isFull() {
             return full;
         }
@@ -120,6 +125,35 @@ class IngressPublisherTest {
         for (int i = 0; i < carried.length; i++) {
             assertEquals(buffer.getByte(8 + i), carried[i], "payload byte " + i);
         }
+    }
+
+    @Test
+    @DisplayName("a payload above the tracker's limit is refused with nothing offered, and one at it is published")
+    void payloadAboveTheTrackersLimitIsRefused() {
+        final PendingSends pending = new PendingSends(4, 100);
+        final IngressPublisher limited = new IngressPublisher(pending);
+
+        assertEquals(Publish.REFUSED, limited.publishPayload(sender, SOURCE_ID, CONNECTION_ID, PAYLOAD_ID, GROUP_MASK,
+                                                             payload(101), 101));
+        assertEquals(0, sender.calls);
+        assertEquals(Publish.PUBLISHED, limited.publishPayload(sender, SOURCE_ID, CONNECTION_ID, PAYLOAD_ID, GROUP_MASK,
+                                                               payload(100), 100));
+        assertEquals(1, pending.size());
+    }
+
+    @Test
+    @DisplayName("the least limit takes every event a façade publishes itself")
+    void leastLimitTakesTheFacadesOwnEvents() {
+        final IngressPublisher limited = new IngressPublisher(new PendingSends(8, SystemFrame.MAX_FACADE_BODY_LENGTH));
+
+        for (final int event : new int[] { SystemFrame.SNAPSHOT_END, SystemFrame.APPLICATION_STARTED,
+                                           SystemFrame.GATEWAY_STARTED, SystemFrame.CONNECTION_CLOSED }) {
+            final int length = SystemFrame.ingressBlockLength(event);
+            assertEquals(Publish.PUBLISHED, limited.publishSystem(sender, SOURCE_ID, CONNECTION_ID, event,
+                                                                  payload(length), length), "event " + event);
+        }
+        assertEquals(Publish.PUBLISHED, limited.publishSystem(sender, SOURCE_ID, CONNECTION_ID,
+                                                              SystemFrame.CONNECTION_OPENED, payload(2), 2));
     }
 
     @Test
