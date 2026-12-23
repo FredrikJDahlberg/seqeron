@@ -11,9 +11,10 @@
 namespace org::limitless::seqeron::app {
 
 // Leader-only request/reply work tracked across a failover. Outstanding is replicated (sequenced request to
-// sequenced reply); dispatched is local. Emission is at-least-once; the key is the request's clusterSeqNo. Each
-// slot's Work is default-constructed once and reused, so a warm tracker allocates nothing per request. The Java twin
-// is app/OutstandingWork.java, which carries the rationale; keep the two in step.
+// sequenced reply); dispatched is local. The tracker alone is at-least-once; dispatched only while an
+// Application's gate is open, no reply is sequenced twice (A-10). The key is the request's clusterSeqNo. Each slot's
+// Work is default-constructed once and reused, so a warm tracker allocates nothing per request. The Java twin is
+// app/OutstandingWork.java, which carries the rationale; keep the two in step.
 template<typename Work>
 class OutstandingWork
 {

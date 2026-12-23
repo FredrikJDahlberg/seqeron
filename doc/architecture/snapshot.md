@@ -105,16 +105,22 @@ retired and never reused.
 
 A round is a cut and nothing more. The sequencer starts it and tracks nothing about it afterwards; its
 replicated state, derived from the log alone, is the policy from the latest `SnapshotPolicyRegistered`, the
-last round number, and the timestamp of the last `SnapshotStarted`.
+last round number, the timestamp of the last `SnapshotStarted`, the bytes sequenced since it, and whether a round is
+due.
 
 **Start.** A round starts with a synthesized `SnapshotStarted`, whose `clusterSeqNo` is the round's cut, `R`.
-Rounds are numbered from 1, and start on either of two triggers:
+Rounds are numbered from 1. One of three triggers makes a round due (spec §7.3), once a policy is loaded:
 
-1. **Operator.** A `SnapshotRequested` is sequenced, and `SnapshotStarted` follows at the next
-   `clusterSeqNo`, as a `GatewayActive` follows a `GatewayActivationRequested`.
+1. **Operator.** A `SnapshotRequested` is sequenced.
 2. **Interval.** A `ClusterHeartbeat` whose timestamp is at least `interval` past the last
    `SnapshotStarted` (or past the policy row, before any round). The check runs after gateway promotion
    (spec §7.2).
+3. **Bytes.** A `ClusterHeartbeat` at which the bytes sequenced since the last `SnapshotStarted` have reached the
+   policy's threshold.
+
+`SnapshotStarted` does not directly follow its trigger. The leader asks for the cluster's snapshot action once a round
+is due, no sooner than its session timeout plus one heartbeat interval after the previous round, and the action
+publishes `SnapshotStarted` (§10.8). Other frames may be sequenced in between.
 
 A new round supersedes the previous one: a publisher that has not yet placed the previous round's end
 abandons it (§4).

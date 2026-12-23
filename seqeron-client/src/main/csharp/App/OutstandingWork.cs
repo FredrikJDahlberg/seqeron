@@ -11,9 +11,10 @@ namespace Org.Limitless.Seqeron.App;
 /// <item><b>Dispatched is local:</b> "this node is handling it", cleared by <see cref="OnNotLeader"/> and
 /// <see cref="OnReplyNotEmitted"/>. Only the leader dispatches.</item>
 /// </list>
-/// <para>Emission is at-least-once: a reply lost in an election is dispatched again by the next leader. The key is the
-/// request's <c>clusterSeqNo</c>; make the reply a pure function of the request, so a re-emission is identical to the
-/// one it may duplicate and consumers can drop it.</para>
+/// <para>A reply lost in an election is dispatched again by the next leader. The tracker alone is at-least-once: it
+/// cannot tell a lost reply from one still in flight. Dispatched only while an <see cref="Application"/>'s gate is open,
+/// no reply is sequenced twice, since the gate opens only behind everything the application's earlier sessions had
+/// sequenced (A-10). The key is the request's <c>clusterSeqNo</c>.</para>
 /// <para>Dispatch runs in request order, which is <c>clusterSeqNo</c> order, so emission order is the same on every
 /// replica. Each slot's work is made once by the factory and reused, so a warm tracker allocates nothing per request;
 /// the slots double when more requests are outstanding than they hold. <c>OutstandingWork.java</c> and

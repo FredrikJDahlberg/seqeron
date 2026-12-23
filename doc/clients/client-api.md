@@ -36,7 +36,7 @@ none. Its one read of history of its own is [`ReplayScan`](#replayscan). The dir
 | [`Gateway`](#gateway) | One instance of an active/hot-standby pair; the cluster designates the active instance. A connection id space never reused across handovers, and every connection's open and close on the log, so a successor knows its predecessor's connection state. Nothing an instance sends after a sibling is designated reaches the log (spec **S-6**). Confirmed ingress; fencing. | Edge connection continuity across a handover: the successor reopens the edge and counterparties reconnect. |
 | [`Application`](#application) | One replica per cluster member, all holding identical state; only the leader's replica publishes. Work outstanding at a failover is redispatched by the next leader's replica (`OutstandingWork`), and a reply, or any payload derived from the log, reaches it once across failovers and replica restarts (spec **S-10**, **A-10**). Fencing. | A payload the application does not derive from the log: one in flight at an election is lost, though `publish` returned `Published`. A replica whose `sourceId` no `<applications>` row lists: its gate never opens. |
 | Confirmed ingress (both façades) | On a `Gateway`, every placed message is sequenced exactly once, in order, across any number of leader failovers and replaced cluster sessions. On an `Application`, none is sequenced twice, and what an election or a closed session loses is dropped for the application to submit again from its state ([`Application`](#application)). Own messages that stand still for 10 s while the queue is followed live close the session, whose close settles them: an `Application` replaces it, a `Gateway` fences. | Producer process failure: a restarted producer, or a promoted standby, starts with nothing pending. A gateway instance a sibling superseded: what was pending is dropped. |
-| [Snapshots](#snapshots) (both façades) | Restart from the newest log-confirmed snapshot, then only the messages after its cut. Fencing of any instance whose state diverges from its source's. | Member restart: a member always replays its full log. |
+| [Snapshots](#snapshots) (both façades) | Restart from the newest log-confirmed snapshot, then only the messages after its cut. Fencing of any instance whose state diverges from its source's. | Member restart: without a `<snapshots>` policy a member replays its full log, with one the log since its newest restart-safe cluster snapshot. |
 
 A **fence** is `onFenced(ClusterError, detail)`, raised once, after which the instance takes no further
 action; the façade releases its cluster session before raising it, and its queue and replay subscriptions at the
@@ -460,7 +460,7 @@ directory and passes the host's node id (unused by any member) as `memberId`. `G
 Single-threaded, like the façades.
 
 **With a `<snapshots>` policy loaded, a consumer must be able to restart from a snapshot file.** A member restarted from
-a cluster snapshot records its queue from the cut, so a receiver that can only walk the queue from `groupSeqNo` 1 stops
+a cluster snapshot starts its queue at the cut, so a receiver that can only walk the queue from `groupSeqNo` 1 stops
 with `FirstFrameNotOne` (`ops.md`, "Cluster snapshots"). The receiver restores a file but does not write one: a reader
 needs an `Application` with a `SnapshotListener`.
 

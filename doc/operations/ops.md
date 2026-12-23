@@ -462,8 +462,7 @@ a replay of its whole log.
   member that has not marked its newest snapshot safe starts from the one before, so a missing mark costs replay and
   nothing else.
 - **`LogVersion`** is the major of Aeron's `appVersion` on the consensus module and the service. A node started on a
-  log of another major stops with "incompatible version"; a log written before there was a version is accepted until
-  the major is raised.
+  log of another major stops with "incompatible version"; so does one on a log written before there was a version.
 
 ## A queue that is skipped
 

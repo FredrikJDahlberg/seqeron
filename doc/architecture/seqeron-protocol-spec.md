@@ -26,7 +26,7 @@ around a payload and its own system vocabulary; the application owns the payload
 | L0 transport | Aeron channels and stream ids; the Aeron Cluster ingress/egress session protocol | `sbe-cluster.xml` (111), a mirror of `io.aeron.cluster.codecs` | Aeron |
 | L1 frame | two envelope pairs, `Unsequenced`/`Sequenced` (application) and `UnsequencedSystem`/`SequencedSystem` (system), plus five synthesized templates | `sbe-frame.xml` (210) | seqeron |
 | L2 payload | one opaque, length-prefixed byte range per application frame, named by `payloadId` | the application's | the owner of that `payloadId` |
-| system messages | seqeron's eighteen events, named by `systemEventType` | `sbe-frame.xml` (210) | seqeron |
+| system messages | seqeron's nineteen events, named by `systemEventType` | `sbe-frame.xml` (210) | seqeron |
 | replay control | replayer ↔ client messages; node-local, never sequenced, never recorded | `sbe-replay.xml` (212) | seqeron |
 
 The cluster tier never decodes an application payload.
@@ -70,32 +70,34 @@ Where each kind of message travels, and which of those streams is the durable re
 | stream | channel / stream id | carries | recorded |
 | --- | --- | --- | --- |
 | cluster ingress | Aeron Cluster ingress, inside the L0 session envelope | `Unsequenced` (100) or `UnsequencedSystem` (102), schema 210 | in the Raft log |
-| queue | `aeron:ipc`, stream `QUEUE_STREAM_ID_BASE` + `groupId` (2001–2016), one per group | `Sequenced` (101), `SequencedSystem` (103), or a synthesized template (104–108), schema 210: the frames of §3.1 | yes, by the co-located archive on every node |
+| queue | `aeron:ipc`, stream `QUEUE_STREAM_ID_BASE` + `groupId` (2001–2016), one per group | `Sequenced` (101), `SequencedSystem` (103), or a synthesized template (104–108), schema 210: the frames of §3.1 | on a gateway host, by its archive; on a member, no: derived from the Raft log |
 | replay | stream 201 | archive bytes, identical to the queue replayed | no |
 | replay request | stream 202 | schema 212, client → replayer | no |
 | replay control | stream 203 | schema 212, replayer → client | no |
 | hosted attach | streams 301 and 302, `aeron:ipc` | schema 218, client → host and host → client (§17.2) | no |
 | hosted events and commands | streams 303 and 304, `aeron:ipc`, one image each per attachment | schema 218, host → client and client → host (§17.2) | no |
 
-- **F-1. The queues are the record.** Without a `<snapshots>` policy the cluster takes no snapshots and recovers
-  by replaying the full log from `clusterSeqNo` 1, so the queues' bytes are the only durable copy of a frame; with
-  one, a member's queue starts again at the cut of the snapshot it restarts from (`doc/architecture/snapshot.md` §10.3). Every frame
-  sequenced after activation (§7.4) is on at least one queue, and a frame on several queues is recorded once
-  on each. An application snapshot (§7.3) is frames on a queue like any other.
-- **F-2. Every node's queues carry the same frames in the same order.** Each frame is byte-identical on every
-  queue that carries it, so a replay from any node's archive can stand in for any other's from where both begin.
-  What is shared is the frames and their `clusterSeqNo` and `groupSeqNo`, not the recording's bytes. §9.3 keeps this true, `groupSeqNo` included (**F-6**). A
-  recording begins at `groupSeqNo` 1, or at the cut its member restarted from, and its positions match another's
-  only between nodes with the same IPC MTU and term length (§12).
+- **F-1. The Raft log is the record.** A member records its Raft log and no queue. It derives each queue from the log,
+  live and for a replay, and the same log always gives the same frames. A gateway host holds no log, so it records
+  each queue it relays, and a frame on several of them is recorded once on each. Without a `<snapshots>` policy the
+  cluster takes no snapshots and recovers by replaying the full log from `clusterSeqNo` 1; with one, a member's queue
+  starts again at the cut of the snapshot it restarts from (`doc/architecture/snapshot.md` §10.3). Every frame
+  sequenced after activation (§7.4) is on at least one queue. A snapshot round's frames (§7.3) are on the queues like
+  any other; the snapshots themselves are not.
+- **F-2. Every node's queues carry the same frames in the same order.** Each frame is byte-identical on every queue
+  that carries it, so a replay from any node can stand in for any other's from where both begin. What is shared is the
+  frames and their `clusterSeqNo` and `groupSeqNo`, not their positions. §9.3 keeps this true, `groupSeqNo` included
+  (**F-6**). A queue's history begins at `groupSeqNo` 1, or at the cut its member restarted from, and its positions
+  match another's only between nodes with the same IPC MTU and term length (§12).
 
 ### 3.1 Queues and groups
 
 Every gateway and application belongs to one group, and each group has one queue: the part of the log
 its members read. A queue has a single writer, the sequencer, and many readers: every member reads
-every frame on it, and reading removes nothing, since the queue is recorded and replayed from its start.
+every frame on it, and reading removes nothing, since its history can be replayed from its start.
 No queue carries every frame. A deployment with one group has one queue, which carries every frame its
 producers address. Groups are declared in the topology file (§6.4) and activated by the sequencer
-(§7.4). A group's gateways and applications read its queue and recover from its recording; each
+(§7.4). A group's gateways and applications read its queue and recover by replaying it; each
 instance learns that queue's `groupId` from its node's replayer (**A-8**, **R-6**). A topology
 declares at least one group, and no `groupId` is special: a deployment whose groups are 2 and 5 has
 queues for 2 and 5 and no other. Every group is activated by the first topology load and none is added
@@ -486,7 +488,7 @@ therefore the first operator command: the sequencer refuses every other before i
 
 ## 7. System messages
 
-Eighteen events, defined in schema 210 beside the envelopes. Thirteen are submitted by producers and
+Nineteen events, defined in schema 210 beside the envelopes. Fourteen are submitted by producers and
 travel in `UnsequencedSystem`/`SequencedSystem`. Five are synthesized by the sequencer and have templates
 of their own.
 
@@ -544,7 +546,7 @@ Header of a synthesized frame (§5 covers ingress only):
 | `timestamp` | Raft consensus time, never a local clock (**S-3**) |
 | `groupSeqNo` | the next value of each queue's own counter (**F-6**) |
 
-> **S-2.** The sequencer decodes exactly the six payloads marked "yes" above, after reading
+> **S-2.** The sequencer decodes exactly the seven payloads marked "yes" above, after reading
 > `header.systemEventType` on every system-family ingress frame. It decodes no application payload.
 
 An event that is not ingress-legal is rejected two ways: condition 3 rejects its template, and
@@ -581,6 +583,7 @@ synthesized templates' blocks include the 44-byte header composite.
 | `SnapshotStarted` | 30 | 52 | 60 | `round` int64 |
 | `SessionClosed` | 31 | 52 | 60 | `clusterSessionId` int64 |
 | `GroupsRegistered` | 32 | 512 | 566 | `groupNames` char[512] |
+| `ApplicationStarted` | 33 | 16 | 70 | `applicationSourceId` int32, `memberId` int32, `leadershipTermId` int64 |
 
 Frame bytes are for the sequenced form: 54 + block for a submitted event, 8 + block for a synthesized
 template.
@@ -589,9 +592,12 @@ Field semantics:
 
 - `connectionData`: see below.
 - `newLeaderMemberId`: the Aeron Cluster member that leads from this `clusterSeqNo` on.
-- `leadershipTermId`: the term that starts here. One `LeadershipChanged` per term, including a term
-  won again by the same member (that election also discarded ingress). Term ids are not contiguous; a
-  failed election consumes one.
+- `leadershipTermId`: on `LeadershipChanged`, the term that starts here. One `LeadershipChanged` per term, including a
+  term won again by the same member (that election also discarded ingress). Term ids are not contiguous; a failed
+  election consumes one. On `ApplicationStarted`, the term the replica acts in, from its queue's latest
+  `LeadershipChanged`.
+- `applicationSourceId`: the application's `sourceId`; **S-10** compares it with `header.sourceId`. `memberId`: the
+  member the replica runs on, −1 off the cluster.
 - `correlationId`: set by `clusterctl` so it can recognise its own frame on a queue.
 - `remaining`: rows of the gateway run still to come after this one; 0 marks the last
   row.
@@ -1199,15 +1205,16 @@ between them, and sends every text line (the catalog line, the frame dump, error
 that owns the payload schema reads stdout:
 
 ```
-sbe-log-printer.sh <archive-dir> --stream 2001 -o <payloadId> | application-decoder
+sbe-log-printer.sh <archive-dir> --queue 1 -o <payloadId> | application-decoder
 ```
 
 The payload's own schema delimits consecutive payloads. The frame dump on stderr is emitted in the same
 order and serves for correlation.
 
-It reads one queue's recording, `--stream` 2000 + `groupId`, labels each bit of a frame's `groupMask` with
-the group's name from the `GroupsRegistered` frame, and shows each frame's `groupSeqNo`. No queue holds the
-whole log; the Raft log recording does (`--schema cluster`).
+It reads one queue, `--queue` with its `groupId`: a gateway host's recording of it, or on a member the queue derived
+from the Raft log. It labels each bit of a frame's `groupMask` with the group's name from the `GroupsRegistered`
+frame, and shows each frame's `groupSeqNo`. No queue holds the whole log; the Raft log recording does (`--schema
+cluster`).
 
 ### 13.2 Payload encodings
 

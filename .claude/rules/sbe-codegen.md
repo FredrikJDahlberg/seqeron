@@ -16,7 +16,7 @@ covers all of them:
 - `sbe-frame.xml` (schema 210) — the nine top-level templates, their four header composites, and the
   fourteen submitted **system** payloads (`SystemFrame`'s `systemEventType` table). No system message carries
   a `header` field — the frame's is the only one. Seqeron's own, and the only thing this tier decodes.
-- `sbe-replay.xml` (schema 212) — the three **replay control** messages, node-local between a
+- `sbe-replay.xml` (schema 212) — the eight **replay control** messages, node-local between a
   `ReplayerService` and its co-located app replicas, never sequenced and never recorded.
 - `sbe-probe.xml` (schema 214) — core's own application payload (`payloadId` 5): one message,
   `ProbeMarker`, carrying a submitter-side `seqNo` and variable-length filler. What `tools/ClusterProbe`
