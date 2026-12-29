@@ -90,11 +90,11 @@ What this shows:
 **Interrupts ran on the members' cores.** The image's `irqaffinity=0-1` should keep them on CPUs 0–1, but Ubuntu's
 `irqbalance` service was running and had moved them: after the session each host's 16 queues were spread over nearly all
 CPUs, among them 2–12, where the member's threads spin. An interrupt there stops the thread it lands on, more often
-without the delay, and which thread that is changes as `irqbalance` moves them. §4 repeats
-the comparison without that.
+without the delay, and which thread that is changes as `irqbalance` moves them. §4 repeats the
+comparison without that.
 
 **Limits.** One launch, one client, one payload. The interface's delay under *defaults* adapted to the load from a start
-of 20 µs in the first round and from 0 in the later ones, as the script does not restore that start; the defaults' p50
+of 20 µs in the first round and from 0 in the later ones, as the script did not yet restore that start; the defaults' p50
 at 100k msg/s was 93 µs in the first round and 79–84 µs after it.
 
 ## 4. The cluster, with interrupts pinned
