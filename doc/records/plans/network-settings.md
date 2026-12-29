@@ -210,8 +210,8 @@ of 1500 for every row, where §3 and §4 had the image's own `ena` driver. So co
 ## 6. Next
 
 1. **More ramps with the C driver over UDP.** One is too few to say that it keeps the top rate with these settings.
-2. **Steal.** Check each host's before a session and replace a host that loses CPU time, and have `hop-knee.sh` record
-   it too (§5). On such a host, p99.9 says more about the host than about the setting.
+2. **Steal.** Check each host's before a session and replace a host that loses CPU time (§5). On such a host, p99.9 says
+   more about the host than about the setting. `hop-knee.sh` now records it for each step of a ramp.
 3. **Hosts with few cores.** A member there shares its threads and sleeps when idle, so polling may cost more than it
    saves. Compare the defaults, no delay and a short delay at low rates, with the threading `ops.md` advises.
 4. **Why the top rate falls with the Java driver**: ramp no delay without polling.

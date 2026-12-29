@@ -1,8 +1,16 @@
 # shellcheck shell=bash
-# hop-common.sh — sourced by hop-matrix.sh and hop-knee.sh after common.sh: run_mode, one bench run. Meant to be sourced,
-# not executed.
+# hop-common.sh — sourced by hop-matrix.sh and hop-knee.sh after common.sh: run_mode, one bench run, and sample_members.
+# Meant to be sourced, not executed.
 
 HOST_CLASS=org.limitless.seqeron.proxy.ClientProxy
+
+# sample_members <run> <before|after> — each member's node.sh sample line, appended to the file SAMPLES names.
+sample_members() {
+    local host
+    for host in "${MEMBERS[@]}"; do
+        echo "run=$1 $2 host=${host} $(node "${host}" sample "$1" || true)" >> "${SAMPLES}"
+    done
+}
 
 # run_mode <mode> <leader> <rate> <count> <payload> — one bench run; prints its result line. A mode java, hosted-spin or
 # hosted-backoff may end in @N, the façade's pendingCapacity.

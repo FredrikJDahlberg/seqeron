@@ -149,7 +149,7 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
 - Every JVM `node.sh` starts logs its safepoints with wall-clock time (`-Xlog:safepoint`) beside its GC, and `hop-matrix.sh` takes
   `node.sh sample` on each member before and after every run into `hop-<stamp>.samples`: per-CPU steal, context switches and the
   members' java ticks. A difference between the two lines is that run's, and the safepoint times, in UTC, place a stall in a run
-  through the sample's `t` (epoch ms).
+  through the sample's `t` (epoch ms). `hop-knee.sh` does the same for each step, into `knee-<stamp>.samples`.
 - `hop-matrix.sh` and `hop-knee.sh` also start `CounterSampler` on each member (`node.sh counter-sampler`, on CPUs 0-1,
   `MULTIHOST_COUNTER_MS` default 10, 0 for none): every counter of the member's driver, read off its CnC file, as the changed
   ones with a wall-clock `t`, in `counter-sampler.log` under the rate's or the ramp's logs. It shows which counter, commit

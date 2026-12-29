@@ -10,6 +10,8 @@
 # Each step line ends in started=<epoch s>. Each member's driver counters are sampled every MULTIHOST_COUNTER_MS
 # (default 10, 0 for none) by CounterSampler, into its counter-sampler.log in the ramp's logs, fetched when it ends, and
 # each member host's dirty and writeback pages every MULTIHOST_MEMINFO_MS (default 100) into its meminfo-sampler.log.
+# node.sh's sample line of each member, before and after each step, goes to <results>/knee-<stamp>.samples: its steal
+# tells a step that the setting failed from one that the host did.
 #
 #   KNEE_START     first rate, msg/s                    (default 20000)
 #   KNEE_FACTOR    percent each step raises the rate    (default 125)
@@ -47,6 +49,7 @@ fi
 
 mkdir -p "${MULTIHOST_RESULTS}"
 RESULTS="${MULTIHOST_RESULTS}/knee-$(date -u +%Y%m%dT%H%M%SZ).txt"
+SAMPLES="${RESULTS%.txt}.samples"
 {
     echo "# hop-knee $(date -u +%Y-%m-%dT%H:%M:%SZ) members=${MULTIHOST_MEMBERS} seconds=${STEP_SECONDS}"
     echo "# start=${START} factor=${FACTOR}% max=${MAX} p99_limit_us=${P99_LIMIT}"
@@ -100,8 +103,11 @@ for payload in ${PAYLOADS}; do
                     break
                 fi
                 mh_log "${mode} payload ${payload} run ${run}: ${rate} msg/s (${count} markers)"
+                step="rate${rate}-repeat${run}-${mode}-payload${payload}"
+                sample_members "${step}" before
                 started="$(date +%s)"
                 line="$(run_mode "${mode}" "${block_leader}" "${rate}" "${count}" "${payload}")"
+                sample_members "${step}" after
                 echo "mode=${mode} repeat=${run} leader=${block_leader} ${line} started=${started}" | tee -a "${RESULTS}"
                 reason="$(saturated "${line}" "${count}")"
                 if [[ -n "${reason}" ]]; then

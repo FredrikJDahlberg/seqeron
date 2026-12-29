@@ -51,14 +51,6 @@ RESULTS="${MULTIHOST_RESULTS}/hop-$(date -u +%Y%m%dT%H%M%SZ).txt"
 } > "${RESULTS}"
 SAMPLES="${RESULTS%.txt}.samples"
 
-# sample_members <run> <before|after> — each member's node.sh sample line, appended to <results>/hop-<stamp>.samples.
-sample_members() {
-    local host
-    for host in "${MEMBERS[@]}"; do
-        echo "run=$1 $2 host=${host} $(node "${host}" sample "$1" || true)" >> "${SAMPLES}"
-    done
-}
-
 trap cluster_down EXIT
 
 for rate in ${RATES}; do
