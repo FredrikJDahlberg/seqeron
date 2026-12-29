@@ -1,5 +1,7 @@
 package org.limitless.seqeron.sequencer;
 
+import io.aeron.Aeron;
+import io.aeron.Publication;
 import io.aeron.archive.Archive;
 import io.aeron.archive.client.AeronArchive;
 import io.aeron.cluster.ClusteredMediaDriver;
@@ -14,6 +16,7 @@ import io.aeron.driver.SendChannelEndpointSupplier;
 import io.aeron.driver.ext.DebugReceiveChannelEndpoint;
 import io.aeron.driver.ext.DebugSendChannelEndpoint;
 import io.aeron.driver.ext.LossGenerator;
+import io.aeron.exceptions.DriverTimeoutException;
 import io.aeron.protocol.DataHeaderFlyweight;
 import io.aeron.protocol.ErrorFlyweight;
 import io.aeron.protocol.HeaderFlyweight;
@@ -69,6 +72,8 @@ import org.limitless.seqeron.util.Logger;
  *                               localhost
  *   sequencer.baseDir         — data directory root; default /tmp/seqeron-seq
  *   sequencer.aeronDir        — Aeron media driver directory; default PortLayout.aeronDir(memberId)
+ *   sequencer.externalDriver  — true to attach to a media driver already running on sequencer.aeronDir, such as
+ *                               Aeron's C driver, rather than embed one; default false
  *   sequencer.idleStrategy    — idle strategy of every agent, the Replayer's included: {@code backoff}
  *                               (default), {@code yielding} or {@code busyspin}. Busy-spin pays only when
  *                               each agent owns a core.
@@ -104,6 +109,7 @@ public final class SequencerServer {
     private static final String PROP_HOST = "sequencer.host";
     private static final String PROP_BASE_DIR = "sequencer.baseDir";
     private static final String PROP_AERON_DIR = "sequencer.aeronDir";
+    private static final String PROP_EXTERNAL_DRIVER = "sequencer.externalDriver";
     private static final String PROP_IDLE_STRATEGY = "sequencer.idleStrategy";
     private static final String PROP_SESSION_TIMEOUT_MS = "sequencer.sessionTimeoutMs";
     private static final String PROP_LEADER_HEARTBEAT_INTERVAL_MS = "sequencer.leaderHeartbeatIntervalMs";
@@ -125,6 +131,9 @@ public final class SequencerServer {
     public static final long DEFAULT_LEADER_HEARTBEAT_TIMEOUT_MS = 2000;
     public static final long DEFAULT_ELECTION_TIMEOUT_MS = 1000;
 
+    /** The publication an external driver is asked its IPC settings with; nothing subscribes to it. */
+    private static final int DRIVER_PROBE_STREAM_ID = 124;
+
     /** Session limit when {@code aeron.cluster.max.sessions} is not set. */
     private static final int DEFAULT_MAX_CONCURRENT_SESSIONS = 64;
 
@@ -141,7 +150,7 @@ public final class SequencerServer {
     /** How many causes {@link #describe} follows below the exception itself. */
     private static final int MAX_CAUSES = 8;
 
-    private final ClusteredMediaDriver driver;
+    private final AutoCloseable driver;
     private final ClusteredServiceContainer container;
     private final ReplayerServer replayer;
     private final RestartSafeLog safeLog;
@@ -169,7 +178,8 @@ public final class SequencerServer {
      * @param hosts                     every member's host, in member-id order
      * @param host                      the host this node's channels bind to and advertise
      * @param baseDir                   the root of the archive and cluster directories
-     * @param aeronDir                  the embedded media driver's directory
+     * @param aeronDir                  the media driver's directory
+     * @param externalDriver            whether that driver is another process's, already running, rather than embedded
      * @param idleStrategies            the idle strategy of every agent, the Replayer's included
      * @param sessionTimeoutMs          how long the cluster keeps a client session with no keep-alives
      * @param leaderHeartbeatIntervalMs how often the leader heartbeats its followers
@@ -177,8 +187,8 @@ public final class SequencerServer {
      * @param electionTimeoutMs         how long an election stage waits on the other members
      */
     public record Config(int memberId, List<String> hosts, String host, String baseDir, String aeronDir,
-                         Supplier<IdleStrategy> idleStrategies, long sessionTimeoutMs, long leaderHeartbeatIntervalMs,
-                         long leaderHeartbeatTimeoutMs, long electionTimeoutMs) {
+                         boolean externalDriver, Supplier<IdleStrategy> idleStrategies, long sessionTimeoutMs,
+                         long leaderHeartbeatIntervalMs, long leaderHeartbeatTimeoutMs, long electionTimeoutMs) {
         /**
          * Reads the settings from the system properties, with their documented defaults.
          *
@@ -193,6 +203,7 @@ public final class SequencerServer {
             return new Config(memberId, hosts, System.getProperty(PROP_HOST, hosts.get(memberId)),
                               System.getProperty(PROP_BASE_DIR, System.getProperty("java.io.tmpdir") + "/seqeron-seq"),
                               System.getProperty(PROP_AERON_DIR, PortLayout.aeronDir(memberId)),
+                              Boolean.getBoolean(PROP_EXTERNAL_DRIVER),
                               IdleStrategies.fromProperty(PROP_IDLE_STRATEGY),
                               Long.getLong(PROP_SESSION_TIMEOUT_MS, DEFAULT_SESSION_TIMEOUT_MS),
                               Long.getLong(PROP_LEADER_HEARTBEAT_INTERVAL_MS, DEFAULT_LEADER_HEARTBEAT_INTERVAL_MS),
@@ -201,7 +212,7 @@ public final class SequencerServer {
         }
     }
 
-    private SequencerServer(final ClusteredMediaDriver driver, final ClusteredServiceContainer container,
+    private SequencerServer(final AutoCloseable driver, final ClusteredServiceContainer container,
                             final ReplayerServer replayer, final RestartSafeLog safeLog, final AtomicBoolean stopping,
                             final Supplier<DerivationStart> derivationStart) {
         this.derivationStart = derivationStart;
@@ -260,7 +271,7 @@ public final class SequencerServer {
      *                        during {@link #stop()}
      * @param fatalHandler    run when the node cannot go on: its queue recording stopped, its Replayer failed, its
      *                        log was truncated below what it applied, a cluster snapshot skipped its service, its
-     *                        clock stepped back too far, or a service callback threw
+     *                        clock stepped back too far, its media driver is gone, or a service callback threw
      * @return the running node, which {@link #stop()} stops
      */
     public static SequencerServer launch(final Config config, final Runnable terminationHook,
@@ -273,7 +284,7 @@ public final class SequencerServer {
      * cut the node off from its peers and remote clients alike, or from some streams, or in one direction. Test
      * harnesses only.
      *
-     * @param udpFaults the frames to drop; null drops nothing
+     * @param udpFaults the frames to drop; null drops nothing, as an external driver always does
      */
     public static SequencerServer launch(final Config config, final Runnable terminationHook,
                                          final Runnable fatalHandler, final UdpFaults udpFaults) {
@@ -341,6 +352,17 @@ public final class SequencerServer {
             fatalHandler.run();
         });
 
+        // The archive, the consensus module and the service container each have an Aeron client, and whichever first
+        // finds the driver gone terminates the node as an operator's shutdown does. Its client reports the loss before
+        // stop() has closed it, so each reports it here, whether or not the node is stopping by then.
+        final Consumer<Throwable> onDriverLoss = t -> {
+            if (t instanceof DriverTimeoutException) {
+                Logger.fault(Logger.CoreComponent.SequencerServer, Logger.CoreEventCode.ConsensusModuleError, memberId,
+                             "FATAL: the media driver is gone — terminating this node");
+                fatalHandler.run();
+            }
+        };
+
         final File archiveDir = new File(config.baseDir() + "/archive-" + memberId);
         final File clusterDir = new File(config.baseDir() + "/cluster-" + memberId);
 
@@ -380,6 +402,13 @@ public final class SequencerServer {
                 .deleteArchiveOnStart(false)
                 .idleStrategySupplier(idleStrategySupplier);
         NodeDriver.recordChecksums(archiveCtx, Logger.CoreComponent.SequencerServer, memberId);
+        if (config.externalDriver()) {
+            archiveCtx.errorHandler(t -> {
+                Logger.error(Logger.CoreComponent.SequencerServer, Logger.CoreEventCode.QueueRecordingFailure, memberId,
+                             "archive: %s", describe(t));
+                onDriverLoss.accept(t);
+            });
+        }
 
         final ConsensusModule.Context consensusCtx =
             new ConsensusModule.Context()
@@ -406,6 +435,7 @@ public final class SequencerServer {
                 .errorHandler(t -> {
                     Logger.error(Logger.CoreComponent.ConsensusModule, Logger.CoreEventCode.ConsensusModuleError,
                                  memberId, "%s", describe(t));
+                    onDriverLoss.accept(t);
                     if (truncatesAppliedLog(t)) {
                         Logger.fault(Logger.CoreComponent.SequencerServer, Logger.CoreEventCode.AppliedLogTruncated,
                                      memberId,
@@ -428,13 +458,27 @@ public final class SequencerServer {
                         invalidated);
         }
 
+        final int queueTermLength;
+        final int queueMtu;
+        if (config.externalDriver()) {
+            // Its settings are its own process's, so ask it: the queues' positions are computed from these two.
+            try (Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
+                 Publication probe = aeron.addExclusivePublication("aeron:ipc", DRIVER_PROBE_STREAM_ID)) {
+                queueTermLength = probe.termBufferLength();
+                queueMtu = probe.maxPayloadLength() + DataHeaderFlyweight.HEADER_LENGTH;
+            }
+        } else {
+            queueTermLength = driverCtx.ipcTermBufferLength();
+            queueMtu = driverCtx.ipcMtuLength();
+        }
+
         final Queue<byte[]> topologyRows = new ConcurrentLinkedQueue<>();
         final Queue<CutHandover> cuts = new ConcurrentLinkedQueue<>();
         final RestartSafeLog safeLog = RestartSafeLog.open(clusterDir.toPath());
         final AtomicReference<DerivationStart> derivationStart = new AtomicReference<>();
         final SequencerService service =
             new SequencerService(memberId, topologyRows, fatalHandler, safeLog, cuts, derivationStart,
-                                 driverCtx.ipcTermBufferLength(), driverCtx.ipcMtuLength(), config.sessionTimeoutMs());
+                                 queueTermLength, queueMtu, config.sessionTimeoutMs());
 
         final AeronArchive.Context serviceArchiveCtx = localArchiveCtx.clone();
         serviceArchive.accept(serviceArchiveCtx);
@@ -451,13 +495,15 @@ public final class SequencerServer {
                 .errorHandler(t -> {
                     Logger.error(Logger.CoreComponent.SequencerService, Logger.CoreEventCode.ServiceError, memberId,
                                  "%s", describe(t));
+                    onDriverLoss.accept(t);
                     service.onServiceError(t);
                 });
 
-        ClusteredMediaDriver driver = null;
+        AutoCloseable driver = null;
         ClusteredServiceContainer container = null;
         try {
-            driver = ClusteredMediaDriver.launch(driverCtx, archiveCtx, consensusCtx);
+            driver = config.externalDriver() ? launchOnExternalDriver(archiveCtx, consensusCtx)
+                                             : ClusteredMediaDriver.launch(driverCtx, archiveCtx, consensusCtx);
             container = ClusteredServiceContainer.launch(serviceCtx);
             return new SequencerServer(
                 driver, container,
@@ -472,8 +518,22 @@ public final class SequencerServer {
         }
     }
 
+    /** What {@link ClusteredMediaDriver#launch} does, without the driver. */
+    private static AutoCloseable launchOnExternalDriver(final Archive.Context archiveCtx,
+                                                        final ConsensusModule.Context consensusCtx) {
+        final Archive archive = Archive.launch(archiveCtx);
+        try {
+            final ConsensusModule consensusModule = ConsensusModule.launch(consensusCtx);
+            return () -> CloseHelper.closeAll(consensusModule, archive);
+        } catch (final RuntimeException ex) {
+            CloseHelper.quietClose(archive);
+            throw ex;
+        }
+    }
+
     /**
-     * Stops the node: the Replayer, then the service container, then the media driver, archive and consensus module.
+     * Stops the node: the Replayer, then the service container, then the consensus module, the archive and the
+     * embedded media driver.
      *
      * @return false if the Replayer did not stop within its timeout
      */

@@ -37,6 +37,7 @@ final class ClusterProcesses implements AutoCloseable {
     static final long NO_VALUE = Long.MIN_VALUE;
 
     private static final String JAR = System.getProperty("seqeron.jar");
+    private static final String AERONMD = System.getenv("AERONMD");
     // Set when the build measures coverage; each child then writes an exec file named for its log.
     private static final String JACOCO_AGENT = System.getProperty("seqeron.jacocoAgent");
     private static final String JACOCO_CHILDREN = System.getProperty("seqeron.jacocoChildren");
@@ -88,6 +89,26 @@ final class ClusterProcesses implements AutoCloseable {
         args.addAll(List.of("-jar", JAR));
         members[m] = launch(logName, args, Map.of());
         return members[m];
+    }
+
+    /**
+     * Starts a media driver of its own process for member {@code m}: the program {@code AERONMD} names, Aeron's C
+     * driver, or the Java one. Its settings are those doc/operations/running-a-cluster.md gives.
+     */
+    Child startDriver(final int m, final String logName) {
+        final Child driver;
+        if (AERONMD != null) {
+            driver = nativeProcess(logName, "env", "AERON_DIR=" + aeronDir(m), "AERON_IPC_TERM_BUFFER_LENGTH=16m",
+                                   "AERON_TIMER_INTERVAL=10ms", "AERON_UNTETHERED_WINDOW_LIMIT_TIMEOUT=100ms",
+                                   "AERON_UNTETHERED_LINGER_TIMEOUT=100ms", AERONMD);
+        } else {
+            driver = launch(logName, List.of("-Daeron.dir=" + aeronDir(m), "-Daeron.ipc.term.buffer.length=16m",
+                                             "-Daeron.timer.interval=10ms",
+                                             "-Daeron.untethered.window.limit.timeout=100ms",
+                                             "-Daeron.untethered.linger.timeout=100ms", "-cp", JAR,
+                                             "io.aeron.driver.MediaDriver"));
+        }
+        return driver;
     }
 
     /** Waits for the consensus module of every started member to be active. */

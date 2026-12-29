@@ -5,6 +5,7 @@ import io.aeron.archive.Archive;
 import io.aeron.archive.ArchivingMediaDriver;
 import io.aeron.archive.client.AeronArchive;
 import io.aeron.driver.MediaDriver;
+import io.aeron.exceptions.DriverTimeoutException;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -304,7 +305,18 @@ public final class ReplayerServer {
                            final File archiveDir) {
         this.memberId = memberId;
         this.driver = driver;
-        aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
+        final Aeron.Context aeronCtx = new Aeron.Context().aeronDirectoryName(aeronDir);
+        if (archiveEndpoints == null) {
+            // Aeron's default handler exits the process on the spot when the driver is gone, amid the member's shutdown.
+            aeronCtx.errorHandler(t -> {
+                Logger.error(Logger.CoreComponent.ReplayerServer, Logger.CoreEventCode.ReplayDutyCycleFailure, memberId,
+                             "%s", t);
+                if (t instanceof DriverTimeoutException) {
+                    fatalHandler.run();
+                }
+            });
+        }
+        aeron = Aeron.connect(aeronCtx);
         archive = AeronArchive.connect(new AeronArchive.Context()
             .aeron(aeron)
             .ownsAeronClient(false)

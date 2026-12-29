@@ -103,7 +103,8 @@ java -Dsequencer.memberId=0 -jar build/libs/seqeron-*-uber.jar
 # [SequencerServer/0] Running — Ctrl-C to stop
 ```
 
-The member embeds its media driver and archive, so no separate `aeronmd` runs. Its state goes to
+The member embeds its media driver and archive, so no separate `aeronmd` runs, unless
+`sequencer.externalDriver` says so ("A media driver of its own process", below). Its state goes to
 `$TMPDIR/seqeron-seq/archive-0` and `$TMPDIR/seqeron-seq/cluster-0`. The jar's manifest carries the
 `--add-opens` flags Aeron needs, which `java -jar` honours; a `-cp` launch passes them itself
 (`seqeron-home.sh`'s `SEQERON_JAVA_OPTS`).
@@ -181,6 +182,7 @@ The sequenced stream itself has no port: the queue is `aeron:ipc` on each member
 | `sequencer.host`            | this member's entry in `hosts`, else `localhost` | the host this member binds and advertises |
 | `sequencer.baseDir`         | `$TMPDIR/seqeron-seq`; required with more than one host | root of the archive and cluster directories; on a disk, never tmpfs, or the member warns at start |
 | `sequencer.aeronDir`        | `/dev/shm/seqeron-seq-aeron-<id>`, or under `$TMPDIR` on a host without `/dev/shm` | the media driver's directory; every client sharing the driver defaults to the same (`PortLayout.aeronDir`). On Linux keep it on tmpfs, or the member warns at start ([`ops.md`](ops.md), "Term lengths") |
+| `sequencer.externalDriver`  | `false`                          | `true` attaches the member to a media driver already running on `sequencer.aeronDir` rather than embed one ("A media driver of its own process", below) |
 | `sequencer.idleStrategy`    | `backoff`                        | `backoff` or `yielding`, for every agent thread; on a host short of cores, share the driver's threads too ([`ops.md`](ops.md), "Driver threads") |
 | `sequencer.sessionTimeoutMs` | `5000`                          | how long the cluster keeps a client session with no keep-alives; a gateway that misses it is replaced by its standby. Keep it well above the leader heartbeat timeout ([`ops.md`](ops.md), "Consensus timeouts") |
 | `sequencer.leaderHeartbeatIntervalMs` | `200`                  | how often the leader heartbeats its followers |
@@ -190,6 +192,23 @@ The sequenced stream itself has no port: the queue is `aeron:ipc` on each member
 | `aeron.cluster.max.sessions` | `64`, rather than Aeron's 10   | the most client sessions the cluster holds at once ([`ops.md`](ops.md), "Cluster sessions") |
 
 The Replayer runs in the member's JVM, on its media driver, and takes no configuration of its own.
+
+## A media driver of its own process
+
+With `-Dsequencer.externalDriver=true` a member runs on a driver started before it, such as Aeron's C driver, which a
+garbage collection in the member does not pause. The member reads the queue's term length and MTU from the driver, but
+nothing else: `sequencer.idleStrategy` and the `aeron.*` driver properties then set nothing on it, so give it the values
+a member would. Aeron's defaults drop a stalled subscriber only after 10 s, past `sequencer.queueStallTimeoutMs`.
+
+```bash
+AERON_DIR=/dev/shm/seqeron-seq-aeron-0 AERON_IPC_TERM_BUFFER_LENGTH=16m AERON_TIMER_INTERVAL=10ms \
+AERON_UNTETHERED_WINDOW_LIMIT_TIMEOUT=100ms AERON_UNTETHERED_LINGER_TIMEOUT=100ms aeronmd
+```
+
+A member cannot go on without its driver. It exits with status 70 soon after the driver is stopped, or after
+`aeron.driver.timeout` (10 s) when it is killed, and its co-located clients lose the driver too. Restart the driver
+first, then the member. Stop them in the other order. When only the member dies, its clients stay on the driver and
+catch up once it is back. A gateway host always embeds its driver.
 
 ## Restart and failover
 

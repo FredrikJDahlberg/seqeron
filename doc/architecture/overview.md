@@ -287,7 +287,7 @@ shortens an application's restart, not a member's. [`snapshot.md`](snapshot.md) 
 | gateway relay | one cut off from every member while they trim their logs past it stops until its host restarts |
 | concurrent replays | four per member; on a gateway host, one while a queue recording falls behind; more clients wait |
 | ingress confirmation | within one producer process: a restarted producer starts with nothing pending |
-| faults | crash, not Byzantine; network faults are injected in CI, but a standalone media driver is never killed |
+| faults | crash, not Byzantine; network faults are injected in CI |
 | durability | majority replication, no fsync: a power loss across a majority of hosts can lose committed messages |
 | security | none on the wire: no authentication, no encryption; the network is the access control |
 | upgrades | applications independently of the cluster, compatibility rules unspecified; a seqeron protocol change is whole-deployment and purges history |

@@ -165,7 +165,7 @@ of its own with Amazon's `ena` driver 3.0.0 on both hosts. Round trips at p50, o
 
 These compare with each other, not with §2: the hosts and the driver were others. Ubuntu's own `ena` driver has no
 zero-copy, and in copy mode AF_XDP was slower than UDP with busy polling. For seqeron it would also need a transport
-written for Aeron's C driver, and members that run on that driver.
+written for Aeron's C driver, and members that run on that driver (`sequencer.externalDriver`).
 
 **Busy polling costs UDP capacity here too.** With `busy_read` the ping held 300k msg/s and fell behind at 400k, which
 UDP without it held. That fits the lower top rate in §3 and §4.
