@@ -1,7 +1,9 @@
-# Network settings for lower latency (proposed)
+# Network settings for lower latency (measured, not adopted)
 
-A finding of 29 December 2026: on EC2, two host settings cut the round trip of a UDP datagram from 81 to 24 µs at p50.
-They need no change to seqeron. **They have not been measured on a cluster**, which is what §4 proposes.
+On 29 December 2026 two host settings were tried on EC2, first with a UDP ping between two hosts and then on a
+three-member cluster. With both, the cluster's p50 at 100k msg/s fell from 82 to 32 µs and its p99 from 116 to 44 µs.
+But the highest rate it held fell too, from 909k to 728k msg/s in most ramps, and one ramp failed at 582k. **So they are
+not recommended yet.** The likely reason is that interrupts ran on the members' own cores, which can be fixed (§4).
 
 ## 1. The settings
 
@@ -19,7 +21,7 @@ sudo sysctl -w net.core.busy_read=50                          # 2: busy polling
 Both are lost at a reboot. The second applies only to sockets opened after it is set, so set it before the member
 starts.
 
-## 2. What was measured
+## 2. The ping test
 
 `xdperon-ping`, a round-trip test outside this repository: one thread on each of two hosts, reading and writing a
 non-blocking UDP socket in a loop, with 100-byte payloads. Latency runs from when a message was due to be sent, as in
@@ -44,42 +46,68 @@ Where busy polling was set on the socket, the interface's `napi_defer_hard_irqs`
 7.0.0-1021-aws and its own `ena` driver. The interface had one queue and an MTU of 1500; the test's thread and the
 interface's interrupts were on different cores. One launch.
 
-## 3. What it means for seqeron
+## 3. The cluster
 
-- **It probably explains much of the present p50.** A message commits after one network round trip, and `ec2-results.md`
-  §2.6 has a p50 of 81–87 µs at 100k msg/s. The image in `ec2-tests.md` §4 does not change the interrupt delay, so those
-  hosts had their defaults.
-- **The saving is not simply 57 µs.** A commit also waits for disk writes and the threads of three members, some of
-  which happens during the network's wait.
-- **It should not help the hosted C++ client's p99.9**, which §2.6 places in that client's own path.
+`network-settings.sh`, with the Java client on the leader's host and 100-byte messages: three c6in.8xlarge members and
+the driver host on the image of [`ec2-tests.md`](../../performance/ec2-tests.md) §4, one launch, 16 queues on each
+interface. *No delay* is setting 1, *polling* is both settings with `net.core.busy_poll` also at 50.
 
-**What could be worse:**
+**Latency**: three rounds of the settings in turn, a fresh cluster for each setting and rate, two 20 s runs on each.
+Medians of the six runs, with their range. No message was lost, and the members' queues agreed after every run.
 
-- **The top rate.** The card interrupts more often, which costs CPU time on the cores that take interrupts. At 728k
-  msg/s that may matter.
-- **Busy polling with Aeron's Java driver** is not tested. The driver reads its sockets one by one when it has few, and
-  through a selector when it has many; `busy_read` covers only the first. `net.core.busy_poll` is the setting for the
-  second.
-- **Other processes.** `busy_read` applies to every socket opened on the host. A thread that blocks on one spins for up
-  to 50 µs before it sleeps.
+| Rate | Settings | p50, µs | p99, µs | p99.9, µs |
+| --- | --- | --- | --- | --- |
+| 20k msg/s | Defaults | 41 (37–47) | 67 (53–75) | 86 (79–93) |
+| | No delay | 39 (37–41) | 53 (51–55) | 66 (58–417) |
+| | Polling | 33 (32–34) | 47 (44–49) | 57 (51–1548) |
+| 100k msg/s | Defaults | 82 (79–93) | 116 (114–127) | 133 (125–151) |
+| | No delay | 43 (38–47) | 60 (55–65) | 76 (67–569) |
+| | Polling | 32 (31–35) | 44 (43–48) | 58 (53–60) |
+| 400k msg/s | Defaults | 92 (91–95) | 126 (122–132) | 159 (139–184) |
+| | No delay | 48 (48–715) | 72 (65–1647) | 960 (164–8657) |
+| | Polling | 41 (37–45) | 60 (52–80) | 208 (115–2081) |
 
-## 4. How to confirm it
+**Top rate**: five ramps each, in turn, 10 s a step, from 582k msg/s by a quarter up to 1,137k. The highest rate before
+the first step whose p99 passed 10 ms:
 
-On the usual three members and driver host (`ec2-tests.md` §5), on one launch:
+| Settings | Ramp 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| Defaults | 909k | 909k | 1,137k (the last tried) | 909k | 909k |
+| Polling | 728k | 728k | 728k | below 582k | 728k |
 
-1. **Latency.** `hop-matrix.sh` at 20k, 100k and 400k msg/s, with the defaults, with setting 1, and with both. Repeat
-   the three in turn, at least five times, restarting the members for setting 2. Use the producer on the leader's
-   machine, as in §2.6, so the figures compare.
-2. **Top rate.** `hop-knee.sh` with the defaults and with the best of the others, at least five ramps each.
-3. **Record the settings with the results**: `ethtool -c`, `sysctl net.core.busy_read` and the cores that take the
-   interrupts.
+What this shows:
 
-Adopt what lowers p50 and p99 without lowering the rate that is held reliably. Then set it in the image of
-`ec2-tests.md` §4 and recommend it in [`ops.md`](../../operations/ops.md).
+- **p50 and p99 are lower with polling at all three rates**, in every run.
+- **p99.9 is not reliably lower.** At 400k msg/s its median is higher than with the defaults, and at 20k one run of six
+  had 1.5 ms.
+- **Some clusters were slow throughout.** Without delay, both runs on one cluster of three at 400k msg/s had a p50 of
+  0.7 ms. With polling, one ramp of five had a p50 of 0.6–0.7 ms at 582k and 728k. A setting that does this cannot be
+  adopted, whatever its median.
+
+**Interrupts ran on the members' cores.** The image's `irqaffinity=0-1` should keep them on CPUs 0–1, but Ubuntu's
+`irqbalance` service was running and had moved them: after the session each host's 16 queues were spread over nearly all
+CPUs, among them 2–12, where the member's threads spin. An interrupt there stops the thread it lands on, more often
+without the delay, and which thread that is changes as `irqbalance` moves them. That would explain both the slow
+clusters and the lower top rate, but it is **an inference, not measured**.
+
+**Limits.** One launch, one client, one payload. The interface's delay under *defaults* adapted to the load from a start
+of 20 µs in the first round and from 0 in the later ones, as the script does not restore that start; the defaults' p50
+at 100k msg/s was 93 µs in the first round and 79–84 µs after it.
+
+## 4. Next
+
+1. **Keep interrupts off the members' cores**: disable `irqbalance` in the image, or ban CPUs 2–15 for it with
+   `IRQBALANCE_BANNED_CPULIST`, and confirm in `/proc/interrupts` that only CPUs 0–1 count up. Two cores may be too few
+   for 16 queues without delay; `ethtool -L` lowers the number of queues.
+2. **Repeat §3**, with the defaults measured again too, as this change may move them as well.
+3. **If the top rate still falls**, try a short fixed delay between 0 and the defaults, with polling.
+
+Adopt what lowers p50 and p99 without slow clusters or a lower top rate. Then set it in the image and recommend it in
+[`ops.md`](../../operations/ops.md). Values will differ by network card, driver and message rate.
 
 ## 5. Alternatives
 
-**AF_XDP**, which bypasses most of the kernel's network path, was measured in the same runs, with the interrupt delay
-off. At 100k msg/s it took 32 µs at p50 and 88 µs at p99.9, more than UDP with busy polling. Ubuntu's `ena` driver
-offers it only in copy mode; Amazon's own driver has zero-copy, which was not tested. It would also need a transport
-written for Aeron's C driver, and members that run on that driver.
+**AF_XDP**, which bypasses most of the kernel's network path, was measured in the same runs as the ping test, with the
+interrupt delay off. At 100k msg/s it took 32 µs at p50 and 88 µs at p99.9, more than UDP with busy polling. Ubuntu's
+`ena` driver offers it only in copy mode; Amazon's own driver has zero-copy, which was not tested. It would also need a
+transport written for Aeron's C driver, and members that run on that driver.
