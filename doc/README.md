@@ -79,7 +79,7 @@ presents the measurements of 11 and 13 November.
 | [`plans/queue-off-duty-cycle-plan.md`](records/plans/queue-off-duty-cycle-plan.md) | steps 1–5 implemented |
 | [`plans/snapshot-offload.md`](records/plans/snapshot-offload.md) | proposed; nothing implemented |
 | [`plans/client-host-warm-up.md`](records/plans/client-host-warm-up.md) | 2026-12-23: proposed; nothing implemented |
-| [`plans/network-settings.md`](records/plans/network-settings.md) | 2026-12-29: two host settings that cut p50 at 100k msg/s from 93 to 39 µs on EC2 but lower the top rate from 909k to 728k; packets per second; the same on Aeron's C driver, over UDP and AF_XDP |
+| [`plans/network-settings.md`](records/plans/network-settings.md) | 2026-12-29: two host settings that cut p50 at 100k msg/s from 93 to 39 µs on EC2 but lower the top rate from 909k to 728k; packets per second; Aeron's C driver with them holds 1,137k, over UDP and AF_XDP |
 | [`plans/upgrade-model.md`](records/plans/upgrade-model.md) | proposed: specified snapshot records, upcasters, an enforced rollout order, moving consumers to a new source, adding groups; `architecture/upgrades.md` §6 tracks what is built |
 | [`reviews/enterprise-review.md`](records/reviews/enterprise-review.md) | 2026-11-15, v0.18.0; issues 4 and 6 answered by the queue-off-duty-cycle plan |
 | [`reviews/service-review.md`](records/reviews/service-review.md) | 2026-11-13, v0.18.0; every finding fixed or settled |

@@ -1,16 +1,17 @@
 # Network settings for lower latency (measured; for loads below the top rate)
 
 On 29 December 2026 two host settings were tried on EC2: first with a UDP ping, then on a three-member cluster (§3),
-and again with the network card's interrupts kept off the members' cores (§4). In that last run p50 at 100k msg/s fell from
-93 to 39 µs and p99 from 125 to 51 µs, and no cluster was slow throughout. The highest rate held was lower: 728k msg/s
+and again with the network card's interrupts kept off the members' cores (§4). In that last run p50 at 100k msg/s fell
+from 93 to 39 µs and p99 from 125 to 51 µs, and no cluster was slow throughout. The highest rate held was lower: 728k msg/s
 in four ramps of five, against 909k in all five with the defaults.
 
 **So they suit a cluster on hosts of this size whose peak stays well below 728k msg/s**, with the interrupts pinned.
 Above that, keep the defaults. Hosts with few cores are not measured.
 
-A third session put the members on Aeron's C driver with the same settings (§5). It held 1,137k msg/s in its one ramp,
-with p50 at 100k msg/s at 30 µs, so the lower top rate may come from the Java driver's use of them.
-AF_XDP under the C driver took off another 3–7 µs.
+Two later sessions put the members on Aeron's C driver with the same settings (§5). It held 1,137k msg/s in every ramp,
+with p50 at 100k msg/s at 30 µs. **So the lower top rate belongs to the Java driver. On the C driver over UDP
+the settings suit loads to about 900k msg/s**, as 1,137k is near its limit. AF_XDP under the C driver holds the same rate with a lower p50, by 3 µs at 100k
+msg/s and by 32 µs at 1,137k.
 
 ## 1. The settings
 
@@ -173,45 +174,56 @@ its own, the drivers in turn. Medians with their range:
 | | C, polling | 37 (36–39) | 50 (50–51) | 317 (230–692) |
 | | C, AF_XDP | 30 (30–30) | 43 (43–44) | 117 (87–24,304) |
 
-**Top rate**, one ramp each, 10 s a step, from 466k msg/s by a quarter:
+**Top rate**, in a session of its own: five ramps each, 10 s a step, from 466k msg/s by a
+quarter. All five ramps of a driver ended at the same step. Medians of p50 / p99 in µs:
 
-| Driver | Highest rate held | p50 there | The next step |
-| --- | --- | --- | --- |
-| Java | 909k msg/s | 98 µs | fell behind |
-| Java, polling | 582k msg/s | 37 µs | p50 39 µs, p99 17 ms: a stall |
-| C, polling | 1,137k msg/s | 56 µs | fell behind |
-| C, AF_XDP | 1,137k msg/s | 41 µs | p50 88 µs, p99 74 ms |
+| Rate | Java | Java, polling | C, polling | C, AF_XDP |
+| --- | --- | --- | --- | --- |
+| 466k msg/s | 92 / 123 | 40 / 54 | 42 / 55 | 32 / 46 |
+| 582k msg/s | 92 / 122 | 40 / 54 | 43 / 56 | 33 / 46 |
+| 728k msg/s | 93 / 126 | 42 / 57 | 47 / 61 | 34 / 48 |
+| 909k msg/s | 100 / 135 | not held | 56 / 72 | 37 / 52 |
+| 1,137k msg/s | not held | | 76 / 98 | 44 / 65 |
+| 1,421k msg/s | | | not held | not held |
+
+The single ramp of each in the latency session agrees, but for the Java driver with polling: a stall ended that at 728k.
 
 No message was lost in the latency runs and the members' queues agreed after each of them.
 
 - **The settings are most of the gain** in latency, on either driver.
-- **The C driver is no faster than the Java driver at these two rates**, with the same settings, but its ramp went two
-  steps further than the Java driver's went in most ramps of §4.
-- **AF_XDP has the lowest p50 and p99 in every run**, 11–19 % below the C driver over UDP at p50.
+- **The C driver over UDP is no faster than the Java driver** at rates both hold, with the same settings, but it holds
+  1,137k msg/s where the Java driver holds 728k with them and 909k without.
+- **1,137k msg/s is near its limit**: p50 there was 59–85 µs in four ramps and 322 µs in one. At 909k it was 49–64 µs.
+- **AF_XDP has the lowest p50 and p99** in every latency run, and its lead grows with the load. It does not hold more,
+  but was steadier: at 1,137k msg/s its p50 was 41–51 µs.
 - **p99.9 is not settled** with three runs a row.
-- **Stalls of about 25 ms** hit one Java run, one AF_XDP run and the ramp of Java with polling, and one run of §4.
-  They came with CPU time that the hypervisor took, the *steal* that `node.sh sample` records around each latency run.
-  In each of the two sessions one host lost 30–40 ms at a time, again and again and nearly always on the same CPU, one
+- **Stalls of about 25 ms** hit one Java run and one AF_XDP run, and one run of §4. They came with CPU time that the
+  hypervisor took, the *steal* that `node.sh sample` records around each latency run.
+  In each of those two sessions one host lost 30–40 ms at a time, again and again and nearly always on the same CPU, one
   of the member's. The leader was on that host in all three latency runs with a stall. Other such runs had none, which
   fits if it matters which thread is on that CPU. Whether a neighbour or the host itself took the time cannot be seen
-  from the instance. The ramps were not sampled, so for that one it is a guess. No JVM pause on the leader was longer
-  than 4 ms, and AWS counted no exceeded allowance.
+  from the instance. No JVM pause on the leader was longer than 4 ms, and AWS counted no exceeded allowance.
+- **Such a host can be found before a session.** Before the ramps, every CPU of the members was kept busy for three
+  minutes with nothing of seqeron running. One host lost 110 ms on one CPU, the others none, and was replaced. In the
+  ramps no leader's host lost 20 ms or more in a step, and no message took over 5.1 ms at a rate that was held.
 
 **What each needs.** The C driver over UDP needs its own process on each member and the settings of
 [`running-a-cluster.md`](../../operations/running-a-cluster.md), "A media driver of its own process". AF_XDP also needs
 Amazon's own `ena` driver on the hosts, an MTU that XDP accepts (1500 here), the privileges to load an XDP program, and
 xdperon.
 
-**Hosts.** Three c6in.8xlarge members in one placement group, one launch, with Amazon's `ena` driver 3.0.0 and an MTU
-of 1500 for every row, where §3 and §4 had the image's own `ena` driver. So compare the rows with each other, not with
-§4. The benches are `hop-matrix.sh` and `hop-knee.sh`, with `node.sh` starting the C driver
-(`MULTIHOST_MEDIA_DRIVER`); the scripts that set up the hosts and took the drivers in turn are outside this repository.
+**Hosts.** Three c6in.8xlarge members in one placement group, a launch for each session, with Amazon's `ena` driver
+3.0.0 and an MTU of 1500 for every row, where §3 and §4 had the image's own `ena` driver. So compare the rows with each
+other, not with §4. In the ramps the first three drivers took turns and AF_XDP came last, on the same hosts. The benches
+are `hop-matrix.sh` and `hop-knee.sh`, with `node.sh` starting the C driver (`MULTIHOST_MEDIA_DRIVER`); the scripts that
+set up the hosts and took the drivers in turn are outside this repository.
 
 ## 6. Next
 
-1. **More ramps with the C driver over UDP.** One is too few to say that it keeps the top rate with these settings.
-2. **Steal.** Check each host's before a session and replace a host that loses CPU time (§5). On such a host, p99.9 says
-   more about the host than about the setting. `hop-knee.sh` now records it for each step of a ramp.
+1. **The C driver over UDP under a cluster in use**: its failover on hosts of this size, and long runs. Those here are
+   10 to 15 s each.
+2. **Steal.** Check the hosts before each session and replace one that loses CPU time (§5). `hop-knee.sh` now records it
+   for each step of a ramp.
 3. **Hosts with few cores.** A member there shares its threads and sleeps when idle, so polling may cost more than it
    saves. Compare the defaults, no delay and a short delay at low rates, with the threading `ops.md` advises.
 4. **Why the top rate falls with the Java driver**: ramp no delay without polling.
