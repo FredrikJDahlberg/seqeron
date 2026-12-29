@@ -47,6 +47,8 @@
 #   MULTIHOST_IDLE          every member agent's idle strategy            (default backoff; busyspin when pinned)
 #   MULTIHOST_MEMBER_OPTS   extra JVM flags for a member, space-separated
 #   MULTIHOST_MEMBER_CPUS   taskset CPU list for a member                 (default unpinned)
+#   MULTIHOST_MEDIA_DRIVER  a command that starts a media driver on the directory it is given and returns when the
+#                           driver is ready; members then attach to it, on their CPUs (default none: they embed one)
 #   MULTIHOST_HOST_OPTS     extra JVM flags for a gateway host, space-separated
 #   MULTIHOST_ARCHIVE_DIR   where a member's archive-<id> lives, linked into data/  (default inside data/)
 #   MULTIHOST_COUNTER_MS    CounterSampler's interval; 0 starts none          (default 10)
@@ -156,6 +158,11 @@ member)
         ln -s "${MULTIHOST_ARCHIVE_DIR}/archive-$1" "${DATA_DIR}/archive-$1"
     fi
     read -r -a member_opts <<< "${MULTIHOST_MEMBER_OPTS:-}"
+    if [[ -n "${MULTIHOST_MEDIA_DRIVER:-}" ]]; then
+        pinned_command "${MULTIHOST_MEMBER_CPUS:-}" "${MULTIHOST_MEDIA_DRIVER}" "$(seqeron_aeron_dir "$1")"
+        "${PINNED[@]}" > "${LOG_DIR}/media-driver.log" 2>&1 < /dev/null
+        member_opts+=(-Dsequencer.externalDriver=true)
+    fi
     detach "member-$1" "${MULTIHOST_MEMBER_CPUS:-}" \
         java "${SEQERON_SERVER_JAVA_OPTS[@]}" "${SAFEPOINT_LOG[@]}" "${member_opts[@]+"${member_opts[@]}"}" \
         -Dsequencer.memberId="$1" \

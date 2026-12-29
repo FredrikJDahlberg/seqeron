@@ -1,12 +1,16 @@
 # Network settings for lower latency (measured; for loads below the top rate)
 
-On 29 December 2026 two host settings were tried on EC2: first with a UDP ping, then on a three-member cluster (§3), and
-again with the network card's interrupts kept off the members' cores (§4). In that last run p50 at 100k msg/s fell from
+On 29 December 2026 two host settings were tried on EC2: first with a UDP ping, then on a three-member cluster (§3),
+and again with the network card's interrupts kept off the members' cores (§4). In that last run p50 at 100k msg/s fell from
 93 to 39 µs and p99 from 125 to 51 µs, and no cluster was slow throughout. The highest rate held was lower: 728k msg/s
 in four ramps of five, against 909k in all five with the defaults.
 
 **So they suit a cluster on hosts of this size whose peak stays well below 728k msg/s**, with the interrupts pinned.
 Above that, keep the defaults. Hosts with few cores are not measured.
+
+A third session put the members on Aeron's C driver with the same settings (§5). It held 1,137k msg/s in its one ramp,
+with p50 at 100k msg/s at 30 µs, so the lower top rate may come from the Java driver's use of them.
+AF_XDP under the C driver took off another 3–7 µs.
 
 ## 1. The settings
 
@@ -126,7 +130,7 @@ run. *Polling* is no delay with busy polling, as in §3; *short* is a fixed dela
   members' cores as the reason in §3, though it is one launch against another.
 - **The top rate is still lower**, so those interrupts were not the reason for that, and a short delay does not help.
   Both losing settings poll; no delay without polling was not ramped, so polling is suspected, not shown.
-- **p99.9 at 400k msg/s is no better**, and one run of six had 24 ms.
+- **p99.9 at 400k msg/s is no better**, and one run of six had 24 ms, likely the host's doing (§5).
 
 **Packets.** One more ramp with the defaults, with the leader's packets counted each second and samples of 5,000 taken
 with `tcpdump`. A 100-byte message is a 224-byte frame, so a 1,408-byte datagram holds six:
@@ -143,16 +147,79 @@ The packets include both followers' copies of the log and the consensus module's
 0.5 million a second from 200k msg/s, and above that the datagrams fill instead. That suggests the driver's sender
 thread can send no more packets than that; its CPU time was not measured.
 
-## 5. Next
+## 5. The media drivers
 
-1. **Hosts with few cores.** A member there shares its threads and sleeps when idle, so polling may cost more than it
+The settings again, and members on a driver of its own process (`sequencer.externalDriver`), Aeron's C driver 1.54.4.
+The interrupts were on CPUs 0 and 1 throughout.
+
+| | Driver | Driver threads | Interface |
+| --- | --- | --- | --- |
+| Java | the member's own | 3 | the hosts' defaults, 16 queues |
+| Java, polling | the member's own | 3 | no delay, busy polling, 16 queues |
+| C, polling | C | 3 | no delay, busy polling, 16 queues |
+| C, AF_XDP | C with the xdperon transport, zero-copy | 2, the most the transport allows | no delay, 1 queue |
+
+**Latency**, 100-byte messages from the Java client on the leader's host, three 15 s runs a row, each on a cluster of
+its own, the drivers in turn. Medians with their range:
+
+| Rate | Driver | p50, µs | p99, µs | p99.9, µs |
+| --- | --- | --- | --- | --- |
+| 100k msg/s | Java | 75 (74–76) | 117 (117–1,007) | 3,274 (1,907–7,859) |
+| | Java, polling | 31 (30–32) | 44 (43–44) | 60 (52–2,406) |
+| | C, polling | 30 (30–32) | 44 (42–45) | 911 (87–1,281) |
+| | C, AF_XDP | 27 (26–27) | 38 (38–38) | 75 (49–77) |
+| 400k msg/s | Java | 86 (84–88) | 119 (117–120) | 1,580 (159–25,588) |
+| | Java, polling | 37 (35–47) | 50 (49–65) | 181 (175–814) |
+| | C, polling | 37 (36–39) | 50 (50–51) | 317 (230–692) |
+| | C, AF_XDP | 30 (30–30) | 43 (43–44) | 117 (87–24,304) |
+
+**Top rate**, one ramp each, 10 s a step, from 466k msg/s by a quarter:
+
+| Driver | Highest rate held | p50 there | The next step |
+| --- | --- | --- | --- |
+| Java | 909k msg/s | 98 µs | fell behind |
+| Java, polling | 582k msg/s | 37 µs | p50 39 µs, p99 17 ms: a stall |
+| C, polling | 1,137k msg/s | 56 µs | fell behind |
+| C, AF_XDP | 1,137k msg/s | 41 µs | p50 88 µs, p99 74 ms |
+
+No message was lost in the latency runs and the members' queues agreed after each of them.
+
+- **The settings are most of the gain** in latency, on either driver.
+- **The C driver is no faster than the Java driver at these two rates**, with the same settings, but its ramp went two
+  steps further than the Java driver's went in most ramps of §4.
+- **AF_XDP has the lowest p50 and p99 in every run**, 11–19 % below the C driver over UDP at p50.
+- **p99.9 is not settled** with three runs a row.
+- **Stalls of about 25 ms** hit one Java run, one AF_XDP run and the ramp of Java with polling, and one run of §4.
+  They came with CPU time that the hypervisor took, the *steal* that `node.sh sample` records around each latency run.
+  In each of the two sessions one host lost 30–40 ms at a time, again and again and nearly always on the same CPU, one
+  of the member's. The leader was on that host in all three latency runs with a stall. Other such runs had none, which
+  fits if it matters which thread is on that CPU. Whether a neighbour or the host itself took the time cannot be seen
+  from the instance. The ramps were not sampled, so for that one it is a guess. No JVM pause on the leader was longer
+  than 4 ms, and AWS counted no exceeded allowance.
+
+**What each needs.** The C driver over UDP needs its own process on each member and the settings of
+[`running-a-cluster.md`](../../operations/running-a-cluster.md), "A media driver of its own process". AF_XDP also needs
+Amazon's own `ena` driver on the hosts, an MTU that XDP accepts (1500 here), the privileges to load an XDP program, and
+xdperon.
+
+**Hosts.** Three c6in.8xlarge members in one placement group, one launch, with Amazon's `ena` driver 3.0.0 and an MTU
+of 1500 for every row, where §3 and §4 had the image's own `ena` driver. So compare the rows with each other, not with
+§4. The benches are `hop-matrix.sh` and `hop-knee.sh`, with `node.sh` starting the C driver
+(`MULTIHOST_MEDIA_DRIVER`); the scripts that set up the hosts and took the drivers in turn are outside this repository.
+
+## 6. Next
+
+1. **More ramps with the C driver over UDP.** One is too few to say that it keeps the top rate with these settings.
+2. **Steal.** Check each host's before a session and replace a host that loses CPU time, and have `hop-knee.sh` record
+   it too (§5). On such a host, p99.9 says more about the host than about the setting.
+3. **Hosts with few cores.** A member there shares its threads and sleeps when idle, so polling may cost more than it
    saves. Compare the defaults, no delay and a short delay at low rates, with the threading `ops.md` advises.
-2. **Why the top rate falls**: ramp no delay without polling.
-3. **The next image**: disable `irqbalance`, so `irqaffinity=0-1` holds.
+4. **Why the top rate falls with the Java driver**: ramp no delay without polling.
+5. **The next image**: disable `irqbalance`, so `irqaffinity=0-1` holds.
 
 Values will differ by network card, driver and message rate.
 
-## 6. Alternatives
+## 7. AF_XDP in the ping test
 
 **AF_XDP** bypasses most of the kernel's network path. With zero-copy it was the fastest in the ping test, in a session
 of its own with Amazon's `ena` driver 3.0.0 on both hosts. Round trips at p50, one thread on each host:
@@ -164,8 +231,7 @@ of its own with Amazon's `ena` driver 3.0.0 on both hosts. Round trips at p50, o
 | 400k msg/s | 66 µs | fell behind | 36 µs |
 
 These compare with each other, not with §2: the hosts and the driver were others. Ubuntu's own `ena` driver has no
-zero-copy, and in copy mode AF_XDP was slower than UDP with busy polling. For seqeron it would also need a transport
-written for Aeron's C driver, and members that run on that driver (`sequencer.externalDriver`).
+zero-copy, and in copy mode AF_XDP was slower than UDP with busy polling. §5 has it under a cluster.
 
 **Busy polling costs UDP capacity here too.** With `busy_read` the ping held 300k msg/s and fell behind at 400k, which
 UDP without it held. That fits the lower top rate in §3 and §4.
