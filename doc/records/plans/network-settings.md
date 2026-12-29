@@ -94,8 +94,8 @@ without the delay, and which thread that is changes as `irqbalance` moves them. 
 comparison without that.
 
 **Limits.** One launch, one client, one payload. The interface's delay under *defaults* adapted to the load from a start
-of 20 µs in the first round and from 0 in the later ones, as the script did not yet restore that start; the defaults' p50
-at 100k msg/s was 93 µs in the first round and 79–84 µs after it.
+of 20 µs in the first round and from 0 in the later ones, as the script did not yet restore that start; the defaults'
+p50 at 100k msg/s was 93 µs in the first round and 79–84 µs after it.
 
 ## 4. The cluster, with interrupts pinned
 
@@ -154,7 +154,18 @@ Values will differ by network card, driver and message rate.
 
 ## 6. Alternatives
 
-**AF_XDP**, which bypasses most of the kernel's network path, was measured in the same runs as the ping test, with the
-interrupt delay off. At 100k msg/s it took 32 µs at p50 and 88 µs at p99.9, more than UDP with busy polling. Ubuntu's
-`ena` driver offers it only in copy mode; Amazon's own driver has zero-copy, which was not tested. It would also need a
-transport written for Aeron's C driver, and members that run on that driver.
+**AF_XDP** bypasses most of the kernel's network path. With zero-copy it was the fastest in the ping test, in a session
+of its own with Amazon's `ena` driver 3.0.0 on both hosts. Round trips at p50, one thread on each host:
+
+| Rate | UDP, no delay | UDP, no delay and `busy_read=50` | AF_XDP, zero-copy |
+| --- | --- | --- | --- |
+| 20k msg/s | 40 µs | 29 µs | 26 µs |
+| 100k msg/s | 39 µs | 29 µs | 26 µs |
+| 400k msg/s | 66 µs | fell behind | 36 µs |
+
+These compare with each other, not with §2: the hosts and the driver were others. Ubuntu's own `ena` driver has no
+zero-copy, and in copy mode AF_XDP was slower than UDP with busy polling. For seqeron it would also need a transport
+written for Aeron's C driver, and members that run on that driver.
+
+**Busy polling costs UDP capacity here too.** With `busy_read` the ping held 300k msg/s and fell behind at 400k, which
+UDP without it held. That fits the lower top rate in §3 and §4.
