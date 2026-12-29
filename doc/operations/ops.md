@@ -280,13 +280,16 @@ timeout and force an election. Pass `-Daeron.threading.mode=SHARED` and
 ## Network interrupts
 
 A network card may hold back its interrupts to handle several packets at once, and a commit waits for a network round
-trip. On EC2, turning that delay off and busy polling on cut p50 at 100k msg/s from 82 to 32 µs, but lowered the
-highest rate the cluster held, and some clusters became slow throughout. Leave the defaults unless you have tested the
-change on your own hosts at your own peak rate.
+trip. On 16-core EC2 hosts, turning that delay off and busy polling on cut p50 at 100k msg/s from 93 to 39 µs, but
+lowered the highest rate held from 909k to 728k msg/s. Consider it only where all of this holds:
 
-If you pin a member's threads, check in `/proc/interrupts` that the network card's interrupts stay off their cores:
-Ubuntu's `irqbalance` service moves them, whatever `irqaffinity` says. The measurements are in
-[`network-settings.md`](../records/plans/network-settings.md).
+- the member's threads spin on cores of their own (`busyspin`, pinned);
+- the network card's interrupts stay off those cores: check `/proc/interrupts`, and stop Ubuntu's `irqbalance` service,
+  which moves them whatever `irqaffinity` says;
+- the peak rate stays well below 728k msg/s, or you have tested your own.
+
+Otherwise keep the defaults. On a small host, where the threads share cores, the effect is not measured. The settings
+and measurements are in [`network-settings.md`](../records/plans/network-settings.md).
 
 ## Garbage collection
 

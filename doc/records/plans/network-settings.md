@@ -1,9 +1,12 @@
-# Network settings for lower latency (measured, not adopted)
+# Network settings for lower latency (measured; for loads below the top rate)
 
-On 29 December 2026 two host settings were tried on EC2, first with a UDP ping between two hosts and then on a
-three-member cluster. With both, the cluster's p50 at 100k msg/s fell from 82 to 32 µs and its p99 from 116 to 44 µs.
-But the highest rate it held fell too, from 909k to 728k msg/s in most ramps, and one ramp failed at 582k. **So they are
-not recommended yet.** The likely reason is that interrupts ran on the members' own cores, which can be fixed (§4).
+On 29 December 2026 two host settings were tried on EC2: first with a UDP ping, then on a three-member cluster (§3), and
+again with the network card's interrupts kept off the members' cores (§4). In that last run p50 at 100k msg/s fell from
+93 to 39 µs and p99 from 125 to 51 µs, and no cluster was slow throughout. The highest rate held was lower: 728k msg/s
+in four ramps of five, against 909k in all five with the defaults.
+
+**So they suit a cluster on hosts of this size whose peak stays well below 728k msg/s**, with the interrupts pinned.
+Above that, keep the defaults. Hosts with few cores are not measured.
 
 ## 1. The settings
 
@@ -87,25 +90,69 @@ What this shows:
 **Interrupts ran on the members' cores.** The image's `irqaffinity=0-1` should keep them on CPUs 0–1, but Ubuntu's
 `irqbalance` service was running and had moved them: after the session each host's 16 queues were spread over nearly all
 CPUs, among them 2–12, where the member's threads spin. An interrupt there stops the thread it lands on, more often
-without the delay, and which thread that is changes as `irqbalance` moves them. That would explain both the slow
-clusters and the lower top rate, but it is **an inference, not measured**.
+without the delay, and which thread that is changes as `irqbalance` moves them. §4 repeats
+the comparison without that.
 
 **Limits.** One launch, one client, one payload. The interface's delay under *defaults* adapted to the load from a start
 of 20 µs in the first round and from 0 in the later ones, as the script does not restore that start; the defaults' p50
 at 100k msg/s was 93 µs in the first round and 79–84 µs after it.
 
-## 4. Next
+## 4. The cluster, with interrupts pinned
 
-1. **Keep interrupts off the members' cores**: disable `irqbalance` in the image, or ban CPUs 2–15 for it with
-   `IRQBALANCE_BANNED_CPULIST`, and confirm in `/proc/interrupts` that only CPUs 0–1 count up. Two cores may be too few
-   for 16 queues without delay; `ethtool -L` lowers the number of queues.
-2. **Repeat §3**, with the defaults measured again too, as this change may move them as well.
-3. **If the top rate still falls**, try a short fixed delay between 0 and the defaults, with polling.
+A second launch of the same kind. `NET_IRQ_CPUS="0 1"` stopped `irqbalance` on the members and shared the interface's 16
+interrupts between CPUs 0 and 1. The counts in `/proc/interrupts` confirm it: the other CPUs took at most a few in any
+run. *Polling* is no delay with busy polling, as in §3; *short* is a fixed delay of 10 µs with busy polling.
 
-Adopt what lowers p50 and p99 without slow clusters or a lower top rate. Then set it in the image and recommend it in
-[`ops.md`](../../operations/ops.md). Values will differ by network card, driver and message rate.
+**Latency**, six runs a row on three clusters each, medians with their range:
 
-## 5. Alternatives
+| Rate | Settings | p50, µs | p99, µs | p99.9, µs |
+| --- | --- | --- | --- | --- |
+| 20k msg/s | Defaults | 43 (42–45) | 65 (56–71) | 89 (71–195) |
+| | Polling | 35 (33–44) | 48 (44–61) | 59 (53–110) |
+| 100k msg/s | Defaults | 93 (91–96) | 125 (122–129) | 137 (132–147) |
+| | Polling | 39 (36–44) | 51 (50–57) | 73 (60–105) |
+| 400k msg/s | Defaults | 94 (93–95) | 123 (122–127) | 206 (141–564) |
+| | Polling | 47 (46–49) | 61 (60–62) | 285 (153–23,874) |
+
+**Top rate**, the highest rate held in each of five ramps:
+
+| Settings | Ramp 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| Defaults | 909k | 909k | 909k | 909k | 909k |
+| Polling | 909k | 728k | 728k | 728k | 728k |
+| Short | 909k | 728k | 728k | 728k | 728k |
+
+- **No cluster was slow throughout**, of nine latency clusters and ten ramps with polling. That fits interrupts on the
+  members' cores as the reason in §3, though it is one launch against another.
+- **The top rate is still lower**, so those interrupts were not the reason for that, and a short delay does not help.
+  Both losing settings poll; no delay without polling was not ramped, so polling is suspected, not shown.
+- **p99.9 at 400k msg/s is no better**, and one run of six had 24 ms.
+
+**Packets.** One more ramp with the defaults, with the leader's packets counted each second and samples of 5,000 taken
+with `tcpdump`. A 100-byte message is a 224-byte frame, so a 1,408-byte datagram holds six:
+
+| Rate | Sent by the leader | Average size | Messages per log datagram |
+| --- | --- | --- | --- |
+| 25k msg/s | 98k packets/s | 188 B | 1.0 |
+| 100k msg/s | 309k packets/s | 227 B | 1.0 |
+| 200k msg/s | 501k packets/s | 265 B | 1.2 |
+| 400k msg/s | 522k packets/s | 430 B | 2.3 |
+| 800k msg/s | 511k packets/s | 787 B | 4.6; 58% held six |
+
+The packets include both followers' copies of the log and the consensus module's small messages. They level off at about
+0.5 million a second from 200k msg/s, and above that the datagrams fill instead. That suggests the driver's sender
+thread can send no more packets than that; its CPU time was not measured.
+
+## 5. Next
+
+1. **Hosts with few cores.** A member there shares its threads and sleeps when idle, so polling may cost more than it
+   saves. Compare the defaults, no delay and a short delay at low rates, with the threading `ops.md` advises.
+2. **Why the top rate falls**: ramp no delay without polling.
+3. **The next image**: disable `irqbalance`, so `irqaffinity=0-1` holds.
+
+Values will differ by network card, driver and message rate.
+
+## 6. Alternatives
 
 **AF_XDP**, which bypasses most of the kernel's network path, was measured in the same runs as the ping test, with the
 interrupt delay off. At 100k msg/s it took 32 µs at p50 and 88 µs at p99.9, more than UDP with busy polling. Ubuntu's
