@@ -55,7 +55,7 @@ The examples are in [`../seqeron-examples`](../seqeron-examples/README.md); the 
 
 | document | contents |
 | --- | --- |
-| [`ec2-results.md`](performance/ec2-results.md) | the current measurements: saturation, latency, cold replay, disk |
+| [`ec2-results.md`](performance/ec2-results.md) | the current measurements: saturation, latency, cold replay, disk, media drivers and AF_XDP |
 | [`ec2-tests.md`](performance/ec2-tests.md) | the tests that need separate hosts: what each answers, its cost, how to run it |
 | [`account.md`](performance/account.md) | the AWS account those tests run in |
 

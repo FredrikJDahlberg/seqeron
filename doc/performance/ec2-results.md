@@ -7,7 +7,8 @@ Release 0.20.0, on Aeron 1.54.4, was measured on 23 December 2026 on three launc
 and, on the second, the Java client. The sessions of 11, 13 and 21 November
 (§2.1–§2.5) ran on Aeron 1.53.2, before the queue agent, which now publishes the live queues, and with the direct C++
 client, since retired. "Later code" and "earlier code" in those sections are after and before one change, the removal
-of a per-cycle allocation (§2.2).
+of a per-cycle allocation (§2.2). Code after 0.20.0 was measured on 29 and 30 December on other media drivers and network
+settings, among them AF_XDP with [xdperon](https://github.com/FredrikJDahlberg/xdperon) (§2.7).
 
 ## 1. Summary
 
@@ -39,6 +40,10 @@ to resend them itself.
 Java client's p99.9 is at that level, on the same release and launch as the hosted client's 0.4–1.0 ms. That points to
 the hosted C++ client's path for the longer tail, not to the release or to Aeron. Neither client held 909k as reliably
 as in November; the client, the release, Aeron and the launch all changed, so that is not attributed.
+
+**Other media drivers** (§2.7). With the hosts' network settings changed, p50 at 100k msg/s fell from 75 to 31 µs on the
+member's own Java driver and to 27 µs on Aeron's C driver over AF_XDP. The C driver held 1,251k msg/s over UDP and 1,313k
+to 1,379k over AF_XDP. These are later code and other hosts' settings than the figures above.
 
 **November, earlier releases and the direct client**
 
@@ -367,6 +372,47 @@ and 1,152 MB, so compare the rates, not the times.
 As in §2.3 the gateway host serves before it has copied the history, so the subscriber was started again until it
 received all 4 million: once more when quiet, twice more under load. The rate the script prints for the gateway host
 leaves that time out and is not used here.
+
+### 2.7 Media drivers and AF_XDP (29 and 30 December, after 0.20.0)
+
+A member can run on a media driver of its own process ([`running-a-cluster.md`](../operations/running-a-cluster.md)).
+Here that is Aeron's C driver 1.54.4, over UDP and over AF_XDP. AF_XDP bypasses most of the kernel's network path; the
+transport for it is [xdperon](https://github.com/FredrikJDahlberg/xdperon), a separate project. "Polling" is no interrupt
+delay on the network card, and busy polling of the sockets. AF_XDP ran with no interrupt delay and zero-copy.
+
+**Latency**, 100-byte messages from the Java client on the leader's host. Medians of three 15 s runs:
+
+| Rate | Driver | p50, µs | p99, µs | p99.9, µs |
+| --- | --- | --- | --- | --- |
+| 100k | Java, the hosts' defaults | 75 | 117 | 3,274 |
+| | Java, polling | 31 | 44 | 60 |
+| | C over UDP, polling | 30 | 44 | 911 |
+| | C over AF_XDP | **27** | **38** | 75 |
+| 400k | Java, the hosts' defaults | 86 | 119 | 1,580 |
+| | Java, polling | 37 | 50 | 181 |
+| | C over UDP, polling | 37 | 50 | 317 |
+| | C over AF_XDP | **30** | **43** | 117 |
+
+**Top rate.** Five ramps for each driver, 10 s a step. The first two rows had steps of a quarter, the last two, on
+another launch, steps of 5 %:
+
+| Driver | Highest step held |
+| --- | --- |
+| Java, the hosts' defaults | 909k msg/s in all five |
+| Java, polling | 728k msg/s in all five |
+| C over UDP, polling | 1,251k msg/s in all five |
+| C over AF_XDP | 1,313k msg/s in three, 1,379k in two |
+
+- **The network settings are most of the gain** in latency, on either driver. With them the Java driver's top rate is
+  lower.
+- **AF_XDP has the lowest p50 and p99** in every latency run, and its lead over UDP grows with the load: at 1,137k msg/s
+  p50 / p99 were 44 / 65 µs against 76 / 98 µs.
+- **p99.9 is not settled** with three runs a row. One AF_XDP run at 400k had 24 ms, in a stall that came with CPU time the
+  hypervisor took.
+
+[`network-settings.md`](../records/plans/network-settings.md) has the ranges, the method, the hosts and what was not
+looked for. Compare these rows with each other and not with §2.1–§2.6: the code is later, and the hosts ran Amazon's own
+`ena` driver 3.0.0 with an MTU of 1500.
 
 ## 3. What this does not show
 

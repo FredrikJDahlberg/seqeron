@@ -74,6 +74,10 @@ Features
 - **Language support.** The cluster is Java. Clients are available for Java, C++ (header-only) and C# (.NET,
   on Aeron.NET), written as ports of one another, with their core state machines tested case for case in
   every language. All three exchange the same messages, encoded with Simple Binary Encoding (SBE).
+- **Choice of media driver.** A member embeds Aeron's Java media driver, or runs on one of its own process, such as
+  Aeron's C driver. With [xdperon](https://github.com/FredrikJDahlberg/xdperon), a separate project, the C driver uses
+  AF_XDP on Linux for lower latency ([how](doc/operations/running-a-cluster.md#a-media-driver-of-its-own-process),
+  [measurements](doc/performance/ec2-results.md#27-media-drivers-and-af_xdp-29-and-30-december-after-0200)).
 
 Limitations
 -----------
