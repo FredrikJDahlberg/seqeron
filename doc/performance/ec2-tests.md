@@ -149,7 +149,7 @@ back-pressure; the bench now counts declines after its warm-up (`declines=`, `wi
 - Every JVM `node.sh` starts logs its safepoints with wall-clock time (`-Xlog:safepoint`) beside its GC, and `hop-matrix.sh` takes
   `node.sh sample` on each member before and after every run into `hop-<stamp>.samples`: per-CPU steal, context switches and the
   members' java ticks. A difference between the two lines is that run's, and the safepoint times, in UTC, place a stall in a run
-  through the sample's `t` (epoch ms).
+  through the sample's `t` (epoch ms). `hop-knee.sh` does the same for each step, into `knee-<stamp>.samples`.
 - `hop-matrix.sh` and `hop-knee.sh` also start `CounterSampler` on each member (`node.sh counter-sampler`, on CPUs 0-1,
   `MULTIHOST_COUNTER_MS` default 10, 0 for none): every counter of the member's driver, read off its CnC file, as the changed
   ones with a wall-clock `t`, in `counter-sampler.log` under the rate's or the ramp's logs. It shows which counter, commit
@@ -652,7 +652,9 @@ Tuning, all of it applied at boot so the image carries it:
   `MULTIHOST_BENCH_CPUS` within one NUMA node's CPUs, as `lscpu` lists them, so the hop never crosses the socket link.
 - **Interrupts on CPUs 0–1**: `irqaffinity=0-1` on the kernel command line. The drivers keep the measured processes
   apart with `taskset` (§5). Not `isolcpus`: the kernel does not balance load across isolated CPUs, so a JVM pinned to
-  a set of them would run every thread on the first.
+  a set of them would run every thread on the first. The image does not hold this: Ubuntu's `irqbalance` service was
+  found on 29 December 2026 to have moved the network card's interrupts onto the measured cores
+  ([`network-settings.md`](../records/plans/network-settings.md) §3). Disable it in the next image.
 - **Socket buffers**: `net.core.rmem_max` and `net.core.wmem_max` at 16777216 in `/etc/sysctl.d`.
 - **Even writeback**: `vm.dirty_expire_centisecs=50` and `vm.dirty_writeback_centisecs=20`, so the kernel flushes the
   archive every 0.2 s instead of in a burst every 30 s ("Archive writes on EBS", test 1). Leave the `vm.dirty_*_bytes`

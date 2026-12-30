@@ -277,6 +277,20 @@ small virtual machine or a container with a CPU quota, a starved member can miss
 timeout and force an election. Pass `-Daeron.threading.mode=SHARED` and
 `-Daeron.archive.threading.mode=SHARED` there, and keep `backoff` as the idle strategy.
 
+## Network interrupts
+
+A network card may hold back its interrupts to handle several packets at once, and a commit waits for a network round
+trip. On 16-core EC2 hosts, turning that delay off and busy polling on cut p50 at 100k msg/s from 93 to 39 µs, but
+lowered the highest rate held from 909k to 728k msg/s. Consider it only where all of this holds:
+
+- the member's threads spin on cores of their own (`busyspin`, pinned);
+- the network card's interrupts stay off those cores: check `/proc/interrupts`, and stop Ubuntu's `irqbalance` service,
+  which moves them whatever `irqaffinity` says;
+- the peak rate stays well below 728k msg/s, or you have tested your own.
+
+Otherwise keep the defaults. On a small host, where the threads share cores, the effect is not measured. The settings
+and measurements are in [`network-settings.md`](../records/plans/network-settings.md).
+
 ## Garbage collection
 
 A garbage collector's stop-the-world pause stops every thread in the member's JVM: the consensus module,

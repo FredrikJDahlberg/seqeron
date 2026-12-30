@@ -651,7 +651,7 @@ to be shortened, as [`ops.md`](../operations/ops.md) describes.
 **How the behavior is tested.** The `Sequencer` and the recovery and confirmation logic are free of Aeron, and are
 unit-tested and driven with randomized fault sequences. System tests run real member processes and kill leaders,
 partition networks, pause processes and damage links. The same conformance cases run in each language that implements
-them. A real media driver is never killed on its own, and no test covers the loss of power.
+them. No test covers the loss of power.
 
 **Questions to settle before adopting it**
 
