@@ -10,8 +10,8 @@ Above that, keep the defaults. Hosts with few cores are not measured.
 
 Two later sessions put the members on Aeron's C driver with the same settings (§5). It held 1,137k msg/s in every ramp,
 with p50 at 100k msg/s at 30 µs. **So the lower top rate belongs to the Java driver. On the C driver over UDP the
-settings suit loads to about 900k msg/s**, as 1,137k is near its limit. AF_XDP under the C driver has a lower p50, by 3
-µs at 100k msg/s and by 32 µs at 1,137k.
+settings suit loads to about 900k msg/s**, as 1,137k is near its limit. AF_XDP under the C driver has a lower p50, by
+3 µs at 100k msg/s and by 32 µs at 1,137k.
 
 On 30 December smaller steps told the top rates of the two apart (§5): **1,251k msg/s over UDP, and 1,313k to 1,379k
 over AF_XDP**, 5 to 10 % more.
