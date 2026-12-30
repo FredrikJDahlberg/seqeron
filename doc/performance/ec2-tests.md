@@ -307,7 +307,7 @@ about 27 GB to each member's archive and the Nordic one about 7 GB.
 
 ### Test 5: the application ramp
 
-Every ramp so far has had one producer, so the ceiling it found between 909k and 1.14M msg/s may be the producer's
+Every ramp so far has had one producer, so the top rates found, up to 1,379k msg/s over AF_XDP, may be the producer's
 ([`ec2-results.md`](ec2-results.md) §3). A deployment runs several co-located applications, each a replica on every member
 that reads its group's queue and, on the leader, writes. Test 5 ramps their number instead of the rate.
 

@@ -291,7 +291,7 @@ shortens an application's restart, not a member's. [`snapshot.md`](snapshot.md) 
 | durability | majority replication, no fsync: a power loss across a majority of hosts can lose committed messages |
 | security | none on the wire: no authentication, no encryption; the network is the access control |
 | upgrades | applications independently of the cluster, compatibility rules unspecified; a seqeron protocol change is whole-deployment and purges history |
-| performance | measured on EC2, on an earlier release and Aeron 1.53.2 ([`ec2-results.md`](../performance/ec2-results.md)); the current release is not measured |
+| performance | measured on EC2 with one producer: release 0.20.0, and later code on Aeron's C driver over UDP and AF_XDP ([`ec2-results.md`](../performance/ec2-results.md)) |
 
 ## Further reading
 

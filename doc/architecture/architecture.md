@@ -434,7 +434,7 @@ Carrying on could give two services different histories.
 | failure | effect | committed data | recovery |
 | --- | --- | --- | --- |
 | a follower | none on sequencing, while a majority remains | kept | restart: it replays its log and catches up |
-| the leader | sequencing pauses for the election, about 3 to 4 s from the default timeouts; not measured | kept | automatic; producers settle what was in flight (§8) |
+| the leader | sequencing pauses for the election, about 3 to 4 s from the default timeouts; a client saw 4.1 s on EC2 (§14) | kept | automatic; producers settle what was in flight (§8) |
 | a majority of members | sequencing stops | kept, if their disks survive | restart members until there is a majority |
 | power, on a majority of hosts at once | sequencing stops | **recent messages can be lost** (§12.2) | restart; reconcile with counterparties |
 | active gateway process | its connections drop | kept | the standby is designated when the session closes: up to 5 s after the last keep-alive |
@@ -571,25 +571,29 @@ The measurements below come from three AWS `c6in.8xlarge` hosts in one placement
 producer on the leader's host. Latency runs from the moment a message was due to be sent until the producer reads it
 back, sequenced. It therefore includes replication and the queue.
 
+The latest are of 29 and 30 December 2026, with the Java client and code after release 0.20.0. "Polling" is no interrupt
+delay on the network card, and busy polling of the sockets:
+
+| media driver, network settings | p50 / p99 at 100,000 messages/s | highest rate held, five ramps |
+| --- | --- | --- |
+| Aeron's C driver over AF_XDP, with [xdperon](https://github.com/FredrikJDahlberg/xdperon) | 27 / 38 µs | 1,313,000 messages/s in three, 1,379,000 in two |
+| Aeron's C driver over UDP, polling | 30 / 44 µs | 1,251,000 messages/s in all |
+| the member's own Java driver, polling | 31 / 44 µs | 728,000 messages/s in all |
+| the member's own Java driver, the hosts' defaults | 75 / 117 µs | 909,000 messages/s in all |
+
+Release 0.20.0 was measured on 23 December, on its own Java driver and the hosts' defaults:
+
 | measurement | result |
 | --- | --- |
-| highest rate held | 909,000 messages/s, in all four ramps that reached it |
-| saturated | 1.14 million messages/s |
-| p50, from 62,000 to 909,000 messages/s | 83 to 104 µs |
-| p99, same range | 0.12 to 0.14 ms in all steps but one, which was 8.0 ms |
-| p99.9, same range | 0.13 to 0.23 ms in 22 of 26 steps; 0.8 to 22 ms in the other four, unexplained |
-| replay of 4 million 193-byte messages on a member | 5.3 s from a cold disk cache; 10.8 s under load |
+| rate to plan for, one producer | 728,000 messages/s; 909,000 was held in 6 of 13 steps |
+| interruption when the leader stops | 4.07 to 4.13 s |
+| replay of 4 million 100-byte messages on a member | 4.2 s from a cold disk cache; 7.2 s under load |
 
 **Read these as indications, not as a capacity figure:**
 
-- **They are from an earlier build.** They were taken on 13 November 2026 with Aeron 1.53.2, before the queue agent
-  took over publishing from the service. A test of deriving queues from the log on 21 November showed a median cost of
-  0.5 to 1.2 µs. Release 0.20.0, on Aeron 1.54.4, has not been measured.
-- **They used a C++ client that has since been retired.** The Java and C# clients, and hosted C++, were not in these
-  runs.
 - **One producer.** Many producers at once were not measured.
-- **Cold starts are worse.** A cluster that began at 909,000 messages/s had a p99 of 165 to 287 ms.
-- **Failover time was not measured.**
+- **Few launches.** Hosts vary from one launch to the next, and p99.9 is not settled on the C driver.
+- **Cold starts are worse.** A client that starts at a high rate falls behind first and has to catch up.
 
 **Disk throughput is the first thing to size.** A 100-byte message takes 224 bytes of log on every member:
 
@@ -646,7 +650,7 @@ to be shortened, as [`ops.md`](../operations/ops.md) describes.
 - **The C# client runs on Aeron.NET 1.52.2** against members on Aeron 1.54.4. The combination is tested in CI and
   re-verified at each Aeron upgrade, but it is an exception to the rule that all processes use one version (spec
   **V-1**).
-- **The performance of the current release is not measured** (§14).
+- **Performance is measured with one producer only**, on EC2 (§14).
 
 **How the behavior is tested.** The `Sequencer` and the recovery and confirmation logic are free of Aeron, and are
 unit-tested and driven with randomized fault sequences. System tests run real member processes and kill leaders,
