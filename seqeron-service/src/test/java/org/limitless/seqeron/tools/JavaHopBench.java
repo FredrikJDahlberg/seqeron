@@ -17,7 +17,8 @@ import org.limitless.seqeron.protocol.Publish;
  * The Java client's hop: an open-loop publish of a ProbeMarker of {@code --payload} bytes through an
  * {@link Application} in this process, timed from its intended send until this process sees its own frame sequenced.
  * The Java twin of {@code hosted_hop_bench}'s scheduled run: the same schedule, warm-up, marker and result line, but no
- * client host between the client and the cluster. It has no flood mode.
+ * client host between the client and the cluster. It has no flood mode, and while behind schedule it sends up to
+ * {@link #SEND_LIMIT} markers in a duty cycle, where the C++ bench sends one.
  *
  * <pre>
  *   JavaHopBench --rate R/s --count N [--member M] [--payload B] [--warmup-ms W] [--source-id S] [--client-id C]
@@ -42,6 +43,8 @@ public final class JavaHopBench implements Application.Listener {
     private static final long TIMEOUT_NS = TimeUnit.SECONDS.toNanos(90);
     private static final long START_DELAY_NS = TimeUnit.MILLISECONDS.toNanos(200);
     private static final int BUCKETS = 64 * 32;
+    /** The most due markers sent in one duty cycle: at one, the cycle's polling limits the rate this client reaches. */
+    private static final int SEND_LIMIT = 16;
 
     private final int count;
     private final long interval;
@@ -124,20 +127,23 @@ public final class JavaHopBench implements Application.Listener {
                         return 3;
                     }
                 } else if (sent < count && now >= t0 + sent * interval && application.canPublish()) {
-                    marker.putLong(HEADER, OWN_TAG | salt | (sent + 1), ByteOrder.LITTLE_ENDIAN);
-                    final Publish outcome = application.publish(PROBE_PAYLOAD_ID, marker, 0, payload);
-                    if (outcome == Publish.PUBLISHED) {
-                        sent++;
-                        if (sent == warm) {
-                            declinesAtWarm = declines;
+                    for (int i = 0; i < SEND_LIMIT && sent < count && now >= t0 + sent * interval; i++) {
+                        marker.putLong(HEADER, OWN_TAG | salt | (sent + 1), ByteOrder.LITTLE_ENDIAN);
+                        final Publish outcome = application.publish(PROBE_PAYLOAD_ID, marker, 0, payload);
+                        if (outcome == Publish.PUBLISHED) {
+                            sent++;
+                            if (sent == warm) {
+                                declinesAtWarm = declines;
+                            }
+                            if (sent == count) {
+                                allocated = threads.getThreadAllocatedBytes(thread) - allocatedBefore;
+                            }
+                        } else if (outcome == Publish.REFUSED) {
+                            throw new IllegalStateException("a ProbeMarker the façade would refuse");
+                        } else {
+                            declines++;
+                            break;
                         }
-                        if (sent == count) {
-                            allocated = threads.getThreadAllocatedBytes(thread) - allocatedBefore;
-                        }
-                    } else if (outcome == Publish.REFUSED) {
-                        throw new IllegalStateException("a ProbeMarker the façade would refuse");
-                    } else {
-                        declines++;
                     }
                 } else if (now > t0 + TIMEOUT_NS + count * interval) {
                     break;

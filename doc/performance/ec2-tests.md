@@ -307,9 +307,10 @@ about 27 GB to each member's archive and the Nordic one about 7 GB.
 
 ### Test 5: the application ramp
 
-Every ramp so far has had one producer, so the top rates found, up to 1,379k msg/s over AF_XDP, may be the producer's
-([`ec2-results.md`](ec2-results.md) §3). A deployment runs several co-located applications, each a replica on every member
-that reads its group's queue and, on the leader, writes. Test 5 ramps their number instead of the rate.
+Every ramp so far has had one producer, so the top rates found, up to 2,448k msg/s over AF_XDP, may be the producer's.
+The first ones over AF_XDP, up to 1,379k, were ([`ec2-results.md`](ec2-results.md) §2.7). A deployment runs several
+co-located applications, each a replica on every member that reads its group's queue and, on the leader, writes. Test 5
+ramps their number instead of the rate.
 
 **The question.** As co-located applications are added, each writing a fixed rate, at what count does the cluster stop
 holding, and what runs out first: the cluster, or the member hosts' cores that the applications share? How do the writers'

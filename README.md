@@ -77,7 +77,7 @@ Features
 - **Choice of media driver.** A member embeds Aeron's Java media driver, or runs on one of its own process, such as
   Aeron's C driver. With [xdperon](https://github.com/FredrikJDahlberg/xdperon), a separate project, the C driver uses
   AF_XDP on Linux for lower latency ([how](doc/operations/running-a-cluster.md#a-media-driver-of-its-own-process),
-  [measurements](doc/performance/ec2-results.md#27-media-drivers-and-af_xdp-29-and-30-december-after-0200)).
+  [measurements](doc/performance/ec2-results.md#27-media-drivers-and-af_xdp-29-to-31-december-after-0200)).
 
 Limitations
 -----------

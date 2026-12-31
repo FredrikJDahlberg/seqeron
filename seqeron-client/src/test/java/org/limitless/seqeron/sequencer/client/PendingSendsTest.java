@@ -236,6 +236,23 @@ class PendingSendsTest {
     }
 
     @Test
+    @DisplayName("a body of any length matches its own copy, and one that differs in any single byte does not")
+    void bodiesAreComparedInFull() {
+        for (int length = 0; length <= 2 * Long.BYTES + 1; length++) {
+            for (int differing = -1; differing < length; differing++) {
+                final PendingSends sends = new PendingSends(CAPACITY);
+                final UnsafeBuffer bytes = new UnsafeBuffer(new byte[length]);
+                sends.track(frame, envelope.wrapPayload(frame, 1, 2, OWN, PAYLOAD_ID, 1, bytes, length), OWN, 1);
+                if (differing >= 0) {
+                    bytes.putByte(differing, (byte)1);
+                }
+                sends.onSequenced(SequencedEvents.of(OWN, false, PAYLOAD_ID, bytes, 0, length));
+                assertEquals(differing >= 0, sends.isFaulted(), "length " + length + ", byte " + differing);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("an own system frame comes back like an application one")
     void ownSystemFrameComesBack() {
         sendSystem(OWN, 1, SystemFrame.CONNECTION_CLOSED, 1);

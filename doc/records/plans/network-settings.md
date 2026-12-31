@@ -13,8 +13,9 @@ with p50 at 100k msg/s at 30 µs. **So the lower top rate belongs to the Java dr
 settings suit loads to about 900k msg/s**, as 1,137k is near its limit. AF_XDP under the C driver has a lower p50, by
 3 µs at 100k msg/s and by 32 µs at 1,137k.
 
-On 30 December smaller steps told the top rates of the two apart (§5): **1,251k msg/s over UDP, and 1,313k to 1,379k
-over AF_XDP**, 5 to 10 % more.
+On 30 December smaller steps told the top rates of the two apart (§5): 1,251k msg/s over UDP, and 1,313k to 1,379k over
+AF_XDP. **Over AF_XDP that was the limit of the benchmark's client, not of the cluster.** With a faster client on
+31 December (§5) the cluster held **2,023k to 2,448k msg/s over AF_XDP, and at most 1,313k over UDP**.
 
 ## 1. The settings
 
@@ -229,16 +230,54 @@ Medians of p50 / p99 in µs, with the range of p99:
 | 1,251k msg/s | 77 / 105 (101–230) | 57 / 84 (81–101) |
 | 1,313k msg/s | not held | 76 / 147 (97–2,483) |
 
-- **AF_XDP holds one or two steps more**, and at 1,251k msg/s its p50 is 27 % lower. 1,251k is also where it is still
-  steady: at 1,313k its p99 differed much between ramps.
+- **AF_XDP holds one or two steps more with this client**, and at 1,251k msg/s its p50 is 27 % lower. 1,251k is also
+  where it is still steady: at 1,313k its p99 differed much between ramps.
 - **The network is probably not the limit over AF_XDP.** Two Aeron clients on two such hosts held 5.4M msg/s each way
-  over it the same day. What limits the cluster was not looked for.
+  over it the same day. The client was the limit, as the next session showed.
 - **Every member's host lost CPU time**, 30–40 ms about once a minute on one CPU, and none was replaced. In the steps
   that decided the top rates it was nearly all on CPU 13, which nothing of these runs used.
 - **The leaders were not spread evenly**: member 1 led four of the five AF_XDP ramps and one of the UDP ramps. UDP ended
   at the same step under each of the three members.
 - seqeron was `73683488` and xdperon `d8e02b5`, which verifies the checksums of what it receives, as the version of the
   tables above did not.
+
+**Top rate with a faster client**, 31 December 2026, on a launch of its own. In the failed AF_XDP steps of 30 December
+the client fell behind its schedule with hardly a send refused, so the client itself was too slow. The new one compares
+a returned message with the sent one eight bytes at a time (`PendingSends`), and the bench sends up to 16 due messages a
+duty cycle instead of one (`JavaHopBench`). The old and the new client took turns on the same hosts, with the members'
+code the same. The steps are as before, then of 10 % from 1,520k msg/s. The highest rate held, ramp by ramp:
+
+| Driver | Client | Held |
+| --- | --- | --- |
+| C, polling | old | 1,191k, 1,251k, 1,251k, 1,251k, 466k |
+| | new | 1,313k, 1,313k, 1,313k, 1,191k, and one that failed at the first step |
+| C, AF_XDP | old | 1,251k, 1,313k, 1,313k |
+| | new | 2,023k, 2,226k, 2,448k |
+
+Medians of p50 / p99 in µs with the new client, over the ramps that ran the step:
+
+| Rate | C, polling | C, AF_XDP |
+| --- | --- | --- |
+| 1,080k msg/s | 62 / 225 | 42 / 57 |
+| 1,251k msg/s | 69 / 84 | 44 / 59 |
+| 1,313k msg/s | 70 / 85 | 44 / 60 |
+| 1,379k msg/s | not held | 45 / 60 |
+| 1,672k msg/s | | 49 / 65 |
+| 2,023k msg/s | | 53 / 70 |
+| 2,226k msg/s | | 56 / 3,217; held in two of three |
+
+- **AF_XDP holds 54 to 86 % more than UDP's best**, and 2,023k msg/s in every ramp.
+- **The client made little difference over UDP**, one step. The limit there is probably the C driver's sender thread: at
+  1,379k msg/s the leader sent 5.2 Gbit/s, about 460,000 packets a second to both followers, with next to no
+  retransmissions. That is near where the packets level off in §4. The thread's CPU time was not measured.
+- **What limits AF_XDP now is not known.** In every failed ramp the client's window of 1,024 unseen messages was full:
+  the cluster was slow to return them, or the client to read them. At 2,448k msg/s the leader sent 8.8 Gbit/s and wrote
+  544 MB/s to its log.
+- **Three UDP ramps ended early**, all with member 1 as the leader: the old client's at 466k, and the new one's at
+  1,191k and at the first step. That member also led the best AF_XDP ramp, so the reason is open.
+- No message was lost. Hosts lost 30–40 ms of CPU time at a time, in many steps that held as well.
+- One launch, one client, 100-byte messages. xdperon was `d8e02b5` again, and seqeron `953d8e55` with the client's
+  changes.
 
 **What each needs.** The C driver over UDP needs its own process on each member and the settings of
 [`running-a-cluster.md`](../../operations/running-a-cluster.md), "A media driver of its own process". AF_XDP also needs
@@ -259,8 +298,9 @@ hosts. The benches are `hop-matrix.sh` and `hop-knee.sh`, with `node.sh` startin
    for each step of a ramp.
 3. **Hosts with few cores.** A member there shares its threads and sleeps when idle, so polling may cost more than it
    saves. Compare the defaults, no delay and a short delay at low rates, with the threading `ops.md` advises.
-4. **What limits a cluster on the C driver** at 1.25 to 1.38M msg/s: the CPU time of each of the leader's threads near
-   the top, and the one producer.
+4. **What limits a cluster on the C driver** with the faster client, at about 1.3M msg/s over UDP and 2.0 to 2.4M over
+   AF_XDP: the CPU time of each of the leader's threads near the top, and a second client or a larger window over
+   AF_XDP.
 5. **Why the top rate falls with the Java driver**: ramp no delay without polling.
 6. **The next image**: disable `irqbalance`, so `irqaffinity=0-1` holds.
 
