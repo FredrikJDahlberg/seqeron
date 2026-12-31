@@ -343,7 +343,13 @@ public final class PendingSends implements IngressTracker {
         }
         final DirectBuffer body = event.buffer();
         final int bodyBase = base + FrameLayer.MIN_INGRESS_LENGTH;
-        for (int i = 0; i < bodyLength; i++) {
+        int i = 0;
+        for (; i + Long.BYTES <= bodyLength; i += Long.BYTES) { // on every own frame, so eight bytes at a time
+            if (frames.getLong(bodyBase + i) != body.getLong(event.payloadOffset() + i)) {
+                return false;
+            }
+        }
+        for (; i < bodyLength; i++) {
             if (frames.getByte(bodyBase + i) != body.getByte(event.payloadOffset() + i)) {
                 return false;
             }

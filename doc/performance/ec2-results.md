@@ -5,9 +5,9 @@ derives its queues from the Raft log and records nothing but the log.
 
 The newest results come first:
 
-- **29 and 30 December 2026** (§2.7): code after release 0.20.0, on the member's own media driver and on Aeron's C
+- **29 to 31 December 2026** (§2.7): code after release 0.20.0, on the member's own media driver and on Aeron's C
   driver, over UDP and over AF_XDP with [xdperon](https://github.com/FredrikJDahlberg/xdperon), and with other network
-  settings on the hosts.
+  settings on the hosts. On 31 December the top rates on the C driver were measured again, with a faster Java client.
 - **23 December** (§2.6): release 0.20.0 on Aeron 1.54.4, on three launches, with the hosted C++ client and, on the
   second, the Java client.
 - **11, 13 and 21 November** (§2.1–§2.5): Aeron 1.53.2, before the queue agent, which now publishes the live queues, and
@@ -19,12 +19,13 @@ The sections keep their numbers, which other documents cite, so §2 starts with 
 ## 1. Summary
 
 **The latest: media drivers and network settings** (§2.7), 100-byte messages from one Java client on the leader's host.
-Latencies are p50 / p99:
+Latencies are p50 / p99. The C driver's top rates are those of the faster client of 31 December, the rest is of the
+client before it:
 
 | Media driver, network settings | 100k msg/s | 400k msg/s | Highest rate held |
 | --- | --- | --- | --- |
-| Aeron's C driver over AF_XDP, with xdperon | **27 / 38 µs** | **30 / 43 µs** | **1,313k msg/s** in three ramps of five, **1,379k** in two |
-| Aeron's C driver over UDP, polling | 30 / 44 µs | 37 / 50 µs | 1,251k msg/s in all five |
+| Aeron's C driver over AF_XDP, with xdperon | **27 / 38 µs** | **30 / 43 µs** | **2,023k**, **2,226k** and **2,448k msg/s**, in three ramps |
+| Aeron's C driver over UDP, polling | 30 / 44 µs | 37 / 50 µs | 1,313k msg/s in three ramps of five; two ended lower |
 | The member's own Java driver, polling | 31 / 44 µs | 37 / 50 µs | 728k msg/s in all five |
 | The member's own Java driver, the hosts' defaults | 75 / 117 µs | 86 / 119 µs | 909k msg/s in all five |
 
@@ -118,7 +119,7 @@ Of the November sessions. §2.6 and §2.7 say how theirs differ.
 | Sampling | Each member's counters (commit position, the archive recorder's write times) every 10 ms, and the host's dirty and writeback pages every 100 ms. |
 | Not recorded | CPU and network utilisation, and whether the producer or the cluster sets §2.1's ceiling between 909k and 1.14M msg/s. |
 
-### 2.7 Media drivers and AF_XDP (29 and 30 December, after 0.20.0)
+### 2.7 Media drivers and AF_XDP (29 to 31 December, after 0.20.0)
 
 A member can run on a media driver of its own process ([`running-a-cluster.md`](../operations/running-a-cluster.md)).
 Here that is Aeron's C driver 1.54.4, over UDP and over AF_XDP. AF_XDP bypasses most of the kernel's network path; the
@@ -138,20 +139,27 @@ delay on the network card, and busy polling of the sockets. AF_XDP ran with no i
 | | C over UDP, polling | 37 | 50 | 317 |
 | | C over AF_XDP | **30** | **43** | 117 |
 
-**Top rate.** Five ramps for each driver, 10 s a step. The first two rows had steps of a quarter, the last two, on
-another launch, steps of 5 %:
+**Top rate**, 10 s a step. The Java driver's rows had steps of a quarter, on one launch, and the first client's on the C
+driver steps of 5 %, on another. The faster client had a third launch, with steps of 5 %, and of 10 % from 1,520k msg/s:
 
-| Driver | Highest step held |
-| --- | --- |
-| Java, the hosts' defaults | 909k msg/s in all five |
-| Java, polling | 728k msg/s in all five |
-| C over UDP, polling | 1,251k msg/s in all five |
-| C over AF_XDP | 1,313k msg/s in three, 1,379k in two |
+| Driver | Client | Highest step held |
+| --- | --- | --- |
+| Java, the hosts' defaults | first | 909k msg/s in all five ramps |
+| Java, polling | first | 728k msg/s in all five |
+| C over UDP, polling | first | 1,251k msg/s in all five |
+| | faster | 1,313k msg/s in three of five, 1,191k in one; one failed at its first step |
+| C over AF_XDP | first | 1,313k msg/s in three of five, 1,379k in two |
+| | faster | 2,023k, 2,226k and 2,448k msg/s in three ramps |
+
+- **Over AF_XDP the first client was the limit**: it fell behind its schedule with hardly a send refused. On the launch
+  of 31 December it again held no more than 1,313k msg/s, on the same hosts as the faster one.
+- **AF_XDP holds 54 to 86 % more than UDP's best** with the faster client. At 1,313k msg/s its p50 / p99 were 44 / 60 µs
+  against 70 / 85 µs over UDP, and at 2,023k, which every ramp held, 53 / 70 µs.
 
 - **The network settings are most of the gain** in latency, on either driver. With them the Java driver's top rate is
   lower.
 - **AF_XDP has the lowest p50 and p99** in every latency run, and its lead over UDP grows with the load: at 1,137k msg/s
-  p50 / p99 were 44 / 65 µs against 76 / 98 µs.
+  p50 / p99 were 44 / 65 µs against 76 / 98 µs with the first client.
 - **p99.9 is not settled** with three runs a row. One AF_XDP run at 400k had 24 ms, in a stall that came with CPU time the
   hypervisor took.
 
@@ -439,8 +447,9 @@ writeback's bursts at a low write rate, not at the rates of §2.1.
   The Java client, failover and replay on 0.20.0 were measured on one launch. §2.1's 909k held on one launch and §2.2's
   on another, but with different code; November's 1.14M ceiling and every tail figure of it were measured once.
 - **Many producers.** A sequencer exists to merge many, and every run had one. Any of the top rates may be the producer's
-  and not the cluster's.
-- **What limits a cluster on the C driver**, at 1,251k msg/s over UDP and 1,313k to 1,379k over AF_XDP.
+  and not the cluster's, as the first ones over AF_XDP were (§2.7).
+- **What limits a cluster on the C driver**, at about 1,313k msg/s over UDP, where the driver's sender thread is
+  suspected, and 2,023k to 2,448k over AF_XDP.
 - **Latency below 20k msg/s, the C# client and forced writes.** None was measured on 0.20.0.
 - **Where the hosted C++ client's p99.9 comes from.** §2.6 places it in that client's path: the C++ stub, the two
   shared-memory streams or the client host. It does not tell them apart.

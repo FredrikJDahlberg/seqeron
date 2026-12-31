@@ -571,15 +571,18 @@ The measurements below come from three AWS `c6in.8xlarge` hosts in one placement
 producer on the leader's host. Latency runs from the moment a message was due to be sent until the producer reads it
 back, sequenced. It therefore includes replication and the queue.
 
-The latest are of 29 and 30 December 2026, with the Java client and code after release 0.20.0. "Polling" is no interrupt
+The latest are of 29 to 31 December 2026, with the Java client and code after release 0.20.0. "Polling" is no interrupt
 delay on the network card, and busy polling of the sockets:
 
-| media driver, network settings | p50 / p99 at 100,000 messages/s | highest rate held, five ramps |
+| media driver, network settings | p50 / p99 at 100,000 messages/s | highest rate held |
 | --- | --- | --- |
-| Aeron's C driver over AF_XDP, with [xdperon](https://github.com/FredrikJDahlberg/xdperon) | 27 / 38 µs | 1,313,000 messages/s in three, 1,379,000 in two |
-| Aeron's C driver over UDP, polling | 30 / 44 µs | 1,251,000 messages/s in all |
-| the member's own Java driver, polling | 31 / 44 µs | 728,000 messages/s in all |
-| the member's own Java driver, the hosts' defaults | 75 / 117 µs | 909,000 messages/s in all |
+| Aeron's C driver over AF_XDP, with [xdperon](https://github.com/FredrikJDahlberg/xdperon) | 27 / 38 µs | 2,023,000, 2,226,000 and 2,448,000 messages/s, in three ramps |
+| Aeron's C driver over UDP, polling | 30 / 44 µs | 1,313,000 messages/s in three ramps of five; two ended lower |
+| the member's own Java driver, polling | 31 / 44 µs | 728,000 messages/s in all five ramps |
+| the member's own Java driver, the hosts' defaults | 75 / 117 µs | 909,000 messages/s in all five ramps |
+
+The top rates on the C driver are those of a faster Java client, on 31 December. The rest is of the client before it,
+which was itself the limit over AF_XDP, at 1,313,000 to 1,379,000 messages/s.
 
 Release 0.20.0 was measured on 23 December, on its own Java driver and the hosts' defaults:
 
