@@ -2,7 +2,7 @@
 
 This document describes seqeron's architecture in detail, for architects and engineers who build trading, risk and
 post-trade systems. It assumes that you know those systems and distributed systems in general, but not Aeron or
-seqeron. It describes release 0.20.0.
+seqeron. It describes release 0.21.0.
 
 [`overview.md`](overview.md) is the short version. The normative rules are in
 [`seqeron-protocol-spec.md`](seqeron-protocol-spec.md) ("the spec"), and rule names such as **S-6** refer to it.
