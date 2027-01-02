@@ -212,8 +212,8 @@ catch up once it is back. A gateway host always embeds its driver.
 
 The C driver can also send and receive over AF_XDP, which bypasses most of the kernel's network path, with the transport
 from [xdperon](https://github.com/FredrikJDahlberg/xdperon), a separate project. Use its release
-[0.1.1](https://github.com/FredrikJDahlberg/xdperon/releases/tag/v0.1.1). A three-member cluster of seqeron 0.21.0 was
-tested with 0.1.0, which differs only in lacking a check of the host and the refusal of bonded interfaces. xdperon is
+[0.2.0](https://github.com/FredrikJDahlberg/xdperon/releases/tag/v0.2.0). A three-member cluster of seqeron 0.21.0 was
+tested with 0.1.0, and not yet with 0.2.0, which adds bonded interfaces, VLANs, multicast and packet capture. xdperon is
 optional, and seqeron needs no change for it. On EC2 it had a lower latency than UDP and held a much higher rate
 ([`ec2-results.md`](../performance/ec2-results.md) §2.7). It needs Linux, the privileges to load an XDP program, and an
 interface whose driver and MTU allow XDP: on EC2 it was measured with Amazon's own `ena` driver and an MTU of 1500. The
