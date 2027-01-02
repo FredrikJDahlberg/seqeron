@@ -13,8 +13,10 @@ import java.nio.MappedByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.agrona.BufferUtil;
+import org.agrona.DirectBuffer;
 import org.agrona.IoUtil;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.status.CountersReader;
@@ -22,7 +24,7 @@ import org.limitless.seqeron.protocol.PortLayout;
 import org.limitless.seqeron.protocol.SeqeronCounters;
 
 /**
- * Node-local Prometheus exporter: converts seqeron's counters, and Aeron Cluster's own, into
+ * Node-local Prometheus exporter: converts seqeron's counters, Aeron Cluster's own and xdperon's into
  * Prometheus text format
  */
 public final class MetricsExporter {
@@ -159,6 +161,35 @@ public final class MetricsExporter {
                                      + "serving.",
                                  "gauge")));
 
+    /** The type id of xdperon's general counters, unless the driver was started with XDPERON_COUNTER_TYPE. */
+    private static final int XDPERON_TYPE_ID = 7880;
+    private static final String XDPERON_LABEL = "xdperon: ";
+
+    /** xdperon's general counters, by the number in their key: the order of {@code enum counter} in its transport.c. */
+    private static final List<MetricMeta> XDPERON_METRICS = List.of(
+        new MetricMeta("seqeron_xdperon_sent_total", "Count of datagrams sent by AF_XDP.", "counter"),
+        new MetricMeta("seqeron_xdperon_kernel_sent_total", "Count of datagrams the kernel sent instead of AF_XDP.",
+                       "counter"),
+        new MetricMeta("seqeron_xdperon_received_total", "Count of datagrams received by AF_XDP.", "counter"),
+        new MetricMeta("seqeron_xdperon_kernel_received_total",
+                       "Count of datagrams the kernel received instead of AF_XDP.", "counter"),
+        new MetricMeta("seqeron_xdperon_unclaimed_total", "Count of datagrams dropped for a channel just closed.",
+                       "counter"),
+        new MetricMeta("seqeron_xdperon_damaged_total", "Count of datagrams dropped for a wrong checksum.", "counter"),
+        new MetricMeta("seqeron_xdperon_send_buffers_full_total", "Count of times no send buffer was free.", "counter"),
+        new MetricMeta("seqeron_xdperon_kernel_dropped_total", "Count of datagrams the kernel dropped before AF_XDP.",
+                       "counter"),
+        new MetricMeta("seqeron_xdperon_other_queue_total",
+                       "Count of datagrams left to the kernel for arriving on another queue.", "counter"),
+        new MetricMeta("seqeron_xdperon_interface_dropped_total",
+                       "Count of packets the interface dropped, of any traffic.", "counter"),
+        new MetricMeta("seqeron_xdperon_kernel_channels", "Open channels AF_XDP cannot carry.", "gauge"),
+        new MetricMeta("seqeron_xdperon_state", "AF_XDP's state: 0 lost, 1 down, 2 copying, 3 zero-copy.", "gauge"),
+        new MetricMeta("seqeron_xdperon_send_refused_total", "Count of times the kernel refused to send for AF_XDP.",
+                       "counter"),
+        new MetricMeta("seqeron_xdperon_shared_multicast_channels",
+                       "Multicast channels the kernel carries as others on the host joined the group.", "gauge"));
+
     /** The co-located node's CnC counters — the only thing this reads; an Aeron client is not needed. */
     private final CountersReader reader;
 
@@ -231,7 +262,7 @@ public final class MetricsExporter {
     }
 
     /**
-     * Renders every seqeron and Aeron Cluster counter this node's CnC file holds as one Prometheus exposition body. A
+     * Renders every seqeron, Aeron Cluster and xdperon counter this node's CnC file holds as one Prometheus body. A
      * counter in the app range core has no name for is a consumer's, named from its
      * label.
      */
@@ -241,7 +272,8 @@ public final class MetricsExporter {
         final Map<String, StringBuilder> samplesByMetric = new HashMap<>();
         reader.forEach((counterId, typeId, keyBuffer, label) -> {
             final MetricMeta clusterMeta = CLUSTER_METRICS_BY_TYPE_ID.get(typeId);
-            final MetricMeta known = clusterMeta != null ? clusterMeta : METRICS_BY_TYPE_ID.get(typeId);
+            final MetricMeta nodeMeta = clusterMeta != null ? clusterMeta : xdperonMeta(typeId, keyBuffer, label);
+            final MetricMeta known = nodeMeta != null ? nodeMeta : METRICS_BY_TYPE_ID.get(typeId);
             if (known == null &&
                 (typeId < SeqeronCounters.APP_TYPE_ID_MIN || typeId > SeqeronCounters.APP_TYPE_ID_MAX)) {
                 return;
@@ -251,7 +283,7 @@ public final class MetricsExporter {
             final StringBuilder samples = samplesByMetric.computeIfAbsent(meta.name(), name -> new StringBuilder());
             samples.append(meta.name())
                 .append("{member=\"")
-                .append(clusterMeta != null ? memberId : keyBuffer.getInt(SeqeronCounters.KEY_MEMBER_ID_OFFSET))
+                .append(nodeMeta != null ? memberId : keyBuffer.getInt(SeqeronCounters.KEY_MEMBER_ID_OFFSET))
                 .append('"');
             if (typeId >= SeqeronCounters.APP_TYPE_ID_MIN && typeId <= SeqeronCounters.APP_TYPE_ID_MAX) {
                 samples.append(",client=\"").append(keyBuffer.getInt(SeqeronCounters.KEY_CLIENT_ID_OFFSET)).append('"');
@@ -266,6 +298,16 @@ public final class MetricsExporter {
             body.append(samplesByMetric.get(meta.name()));
         }
         return body.toString();
+    }
+
+    /** The metric of one of xdperon's general counters, or null for any other counter. */
+    private static MetricMeta xdperonMeta(final int typeId, final DirectBuffer keyBuffer, final String label) {
+        // Nobody allots type ids outside Aeron's own, so the label has to say whose it is.
+        if (typeId != XDPERON_TYPE_ID || !label.startsWith(XDPERON_LABEL)) {
+            return null;
+        }
+        final int number = keyBuffer.getInt(0);
+        return number >= 0 && number < XDPERON_METRICS.size() ? XDPERON_METRICS.get(number) : null;
     }
 
     /**

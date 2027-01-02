@@ -313,6 +313,33 @@
       ],
       "fieldConfig": { "defaults": {}, "overrides": [] },
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } }
+    },
+    {
+      "id": 24,
+      "title": "AF_XDP state",
+      "description": "With xdperon only. 3 zero-copy, 2 copying, 1 the interface is down, 0 AF_XDP is lost and the kernel carries everything.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 0, "y": 76, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "seqeron_xdperon_state", "legendFormat": "member {{member}}" }
+      ],
+      "fieldConfig": { "defaults": { "min": 0, "max": 3 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } }
+    },
+    {
+      "id": 25,
+      "title": "Datagrams carried by the kernel instead of AF_XDP/s",
+      "description": "With xdperon only. A sustained rate means AF_XDP cannot carry a channel, or a peer is silent.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "x": 12, "y": 76, "w": 12, "h": 8 },
+      "targets": [
+        { "refId": "A", "expr": "rate(seqeron_xdperon_kernel_sent_total[5m])", "legendFormat": "member {{member}} sent" },
+        { "refId": "B", "expr": "rate(seqeron_xdperon_kernel_received_total[5m])", "legendFormat": "member {{member}} received" }
+      ],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "single" } }
     }
   ]
 }

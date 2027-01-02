@@ -134,6 +134,33 @@ class MetricsExporterTest {
     }
 
     @Test
+    @DisplayName("xdperon's counters are told apart by the number in their key, and carry the exporter's member id")
+    void xdperonCountersAreNamedByTheirNumber() {
+        addXdperonCounter(0, "xdperon: datagrams sent by AF_XDP", 500);
+        addXdperonCounter(1, "xdperon: datagrams sent by the kernel", 4);
+        addXdperonCounter(11, "xdperon: AF_XDP is lost 0, down 1, copying 2, zero-copy 3", 3);
+        addXdperonCounter(13, "xdperon: multicast channels that use the kernel", 2);
+
+        final String body = new MetricsExporter(counters, MEMBER).renderMetrics();
+
+        assertTrue(body.contains("# TYPE seqeron_xdperon_sent_total counter"), body);
+        assertTrue(body.contains("seqeron_xdperon_sent_total{member=\"1\"} 500"), body);
+        assertTrue(body.contains("seqeron_xdperon_kernel_sent_total{member=\"1\"} 4"), body);
+        assertTrue(body.contains("# TYPE seqeron_xdperon_state gauge"), body);
+        assertTrue(body.contains("seqeron_xdperon_state{member=\"1\"} 3"), body);
+        assertTrue(body.contains("seqeron_xdperon_shared_multicast_channels{member=\"1\"} 2"), body);
+    }
+
+    @Test
+    @DisplayName("a counter with xdperon's type id but not its label, or with a number not known here, is skipped")
+    void counterThatIsNotXdperonsIsSkipped() {
+        addXdperonCounter(0, "another program's", 1);
+        addXdperonCounter(14, "xdperon: of a later release", 1);
+
+        assertEquals("", new MetricsExporter(counters, MEMBER).renderMetrics());
+    }
+
+    @Test
     @DisplayName("a counter seqeron does not own is skipped")
     void unknownTypeIdIsSkipped() {
         counters.newCounter("something.else", 999, keyBuffer -> keyBuffer.putInt(0, MEMBER));
@@ -230,6 +257,10 @@ class MetricsExporterTest {
         counters.newCounter("seqeron member=" + memberId, typeId,
                             keyBuffer -> keyBuffer.putInt(SeqeronCounters.KEY_MEMBER_ID_OFFSET, memberId))
             .set(value);
+    }
+
+    private void addXdperonCounter(final int number, final String label, final long value) {
+        counters.newCounter(label, 7880, keyBuffer -> keyBuffer.putInt(0, number)).set(value);
     }
 
     private void addAppCounter(final int typeId, final int memberId, final int clientId, final long value) {
