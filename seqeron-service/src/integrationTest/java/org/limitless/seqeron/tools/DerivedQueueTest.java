@@ -146,21 +146,32 @@ class DerivedQueueTest {
         final int leader = cluster.awaitLeader();
         final int member = (leader + 1) % InProcessCluster.MEMBERS;
         final int restarted = (leader + 2) % InProcessCluster.MEMBERS;
-        final int count = 60_000;
+        final int restartAfter = 30_000;
         final long until;
-        try (ConfirmProducer producer = new ConfirmProducer(cluster.aeronDir(member), member, count, PACING_NS)) {
+        try (ConfirmProducer producer =
+                 new ConfirmProducer(cluster.aeronDir(member), member, Integer.MAX_VALUE, PACING_NS)) {
             CompletableFuture<Void> restarting = null;
             long nextSafeCheckNs = 0;
+            long last = Long.MAX_VALUE;
             while (!producer.isDrained() && !producer.isStalled()) {
                 producer.doWork();
-                if (restarting == null && producer.sent() > count / 2 && System.nanoTime() > nextSafeCheckNs) {
+                if (last == Long.MAX_VALUE && producer.sent() > restartAfter && System.nanoTime() > nextSafeCheckNs) {
                     nextSafeCheckNs = System.nanoTime() + SAFE_CHECK_NS;
-                    if (!safeLog(restarted).safe().isEmpty()) {
+                    if (restarting != null) {
+                        // Rounds are a session timeout apart, so no number of frames is sure to reach the second. One
+                        // sent after its cut is seen lies past its marker.
+                        if (safeLog(member).cuts().size() >= 2) {
+                            last = producer.sent() + 1;
+                        }
+                    } else if (!safeLog(restarted).safe().isEmpty()) {
                         restarting = CompletableFuture.runAsync(() -> {
                             cluster.stop(restarted);
                             cluster.start(restarted);
                         });
                     }
+                }
+                if (producer.sent() >= last) {
+                    producer.stopSending();
                 }
                 Tests.yield();
             }
