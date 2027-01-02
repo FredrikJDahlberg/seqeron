@@ -211,12 +211,13 @@ first, then the member. Stop them in the other order. When only the member dies,
 catch up once it is back. A gateway host always embeds its driver.
 
 The C driver can also send and receive over AF_XDP, which bypasses most of the kernel's network path, with the transport
-from [xdperon](https://github.com/FredrikJDahlberg/xdperon), a separate project. It is optional, and seqeron needs no
-change for it. On EC2 it had a lower latency than UDP and held a much higher rate
-([`ec2-results.md`](../performance/ec2-results.md) §2.7). It needs Linux, the privileges to load an XDP program, and an
-interface whose driver and MTU allow XDP: on EC2 it was measured with Amazon's own `ena` driver and an MTU of 1500. The C
-driver's sender and receiver must share a thread (`AERON_THREADING_MODE=SHARED_NETWORK`). xdperon's README has the
-build and the variables to set.
+from [xdperon](https://github.com/FredrikJDahlberg/xdperon), a separate project. Use its release
+[0.1.0](https://github.com/FredrikJDahlberg/xdperon/releases/tag/v0.1.0), which a three-member cluster of seqeron 0.21.0
+was tested with. It is optional, and seqeron needs no change for it. On EC2 it had a lower latency than UDP and held a
+much higher rate ([`ec2-results.md`](../performance/ec2-results.md) §2.7). It needs Linux, the privileges to load an XDP
+program, and an interface whose driver and MTU allow XDP: on EC2 it was measured with Amazon's own `ena` driver and an
+MTU of 1500. The C driver's sender and receiver must share a thread (`AERON_THREADING_MODE=SHARED_NETWORK`). xdperon's
+README has the build and the variables to set.
 
 ## Restart and failover
 
