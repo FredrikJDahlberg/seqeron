@@ -71,7 +71,8 @@ both work:
 GF_PATHS_PROVISIONING="$(pwd)/seqeron-service/src/main/ops/grafana/provisioning" grafana server ...
 ```
 
-The dashboard has one panel per metric family below, and one derived panel. **Node apply lag (ms)** is
+The dashboard has one panel per metric family below, but two for all of [xdperon's](#xdperons-metrics), and one
+derived panel. **Node apply lag (ms)** is
 `time() * 1000 - seqeron_sequencer_last_tick_timestamp_ms`: how far behind the cluster each member's
 `SequencerService` is. It is the one place a member that publishes a contiguous but stale queue shows up;
 neither the queue-stall nor the recovery-stall fence can see that state.
@@ -79,8 +80,8 @@ neither the queue-stall nor the recovery-stall fence can see that state.
 ## Metrics reference
 
 Every metric carries a `member="N"` label, read from the counter's key (`SeqeronCounters.addCounter`,
-`KEY_MEMBER_ID_OFFSET`). Aeron Cluster's counters key by cluster id instead, so theirs is the exporter's
-`metricsExporter.memberId`.
+`KEY_MEMBER_ID_OFFSET`). Aeron Cluster's counters key by cluster id instead, and xdperon's by a number of their own, so
+theirs is the exporter's `metricsExporter.memberId`.
 
 ### Counter type ids
 
@@ -98,7 +99,8 @@ The exporter maps a counter to a metric by its Aeron type id. Aeron reserves 0�
 | 5300–5303 | `ClientProxy` (5302, 5303) and the client stub it serves (5300, 5301); not exported. A proxy labels its counters with its `proxy.hostName`, a stub with the `hostName` it attaches to |
 
 The ids are defined in `SeqeronCounters` in each language, and the copies must stay in step. Of the
-counters outside these ranges, only Aeron Cluster's below are exported ([Aeron Cluster's metrics](#aeron-clusters-metrics)).
+counters outside these ranges, only [Aeron Cluster's](#aeron-clusters-metrics) and [xdperon's](#xdperons-metrics) below
+are exported.
 
 The application range (5200–5299) is published by clients, several per member, so its counters carry a
 second label, `client="M"`, the client's `clientId` ([Client ids](#client-ids)); `member` alone would merge them into one
@@ -150,6 +152,30 @@ on every member:
 | `seqeron_cluster_node_role` | gauge | 0 follower, 1 candidate, 2 leader. Exactly one member reads 2 |
 | `seqeron_cluster_election_state` | gauge | Aeron's `ElectionState` code: 17 (`CLOSED`) between elections, so one that stays below 17 is stuck |
 | `seqeron_cluster_module_state` | gauge | Aeron's `ConsensusModule.State` code: 1 (`ACTIVE`) while serving, 2 suspended, 4–6 shutting down |
+
+### xdperon's metrics
+
+Only on a member whose C driver runs with [xdperon](https://github.com/FredrikJDahlberg/xdperon)
+([`running-a-cluster.md`](running-a-cluster.md)). They are read from its counters of type 7880, so a driver started
+with another `XDPERON_COUNTER_TYPE` exports none. The totals start again with the driver. Watch `seqeron_xdperon_state`
+first: without AF_XDP the kernel carries everything, and the cluster goes on, only slower.
+
+| metric | type | meaning |
+|---|---|---|
+| `seqeron_xdperon_state` | gauge | 0 AF_XDP is lost and the kernel carries everything, 1 the interface is down, 2 copying, 3 zero-copy |
+| `seqeron_xdperon_sent_total` | counter | datagrams sent by AF_XDP |
+| `seqeron_xdperon_received_total` | counter | datagrams received by AF_XDP |
+| `seqeron_xdperon_kernel_sent_total` | counter | datagrams the kernel sent instead. The first to a peer always are; a sustained rate means AF_XDP cannot carry them, or the peer is silent |
+| `seqeron_xdperon_kernel_received_total` | counter | datagrams the kernel received instead |
+| `seqeron_xdperon_kernel_channels` | gauge | open channels AF_XDP cannot carry. AeronStat shows each with the reason |
+| `seqeron_xdperon_shared_multicast_channels` | gauge | multicast channels the kernel carries, as others on the host have joined their group; since xdperon 0.2.0 |
+| `seqeron_xdperon_other_queue_total` | counter | datagrams left to the kernel, as they arrived on a queue xdperon does not use |
+| `seqeron_xdperon_damaged_total` | counter | datagrams dropped for a wrong checksum |
+| `seqeron_xdperon_kernel_dropped_total` | counter | datagrams the kernel dropped before AF_XDP: the driver does not keep up, without zero-copy |
+| `seqeron_xdperon_interface_dropped_total` | counter | packets the interface dropped, of any traffic: with zero-copy, the driver not keeping up shows here |
+| `seqeron_xdperon_send_buffers_full_total` | counter | times no send buffer was free: the network card does not keep up |
+| `seqeron_xdperon_send_refused_total` | counter | times the kernel refused to send for AF_XDP; grows when AF_XDP is lost |
+| `seqeron_xdperon_unclaimed_total` | counter | datagrams dropped for a channel just closed; harmless |
 
 ## Channel aliases
 

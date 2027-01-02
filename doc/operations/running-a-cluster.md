@@ -218,7 +218,7 @@ optional, and seqeron needs no change for it. On EC2 it had a lower latency than
 ([`ec2-results.md`](../performance/ec2-results.md) §2.7). It needs Linux, the privileges to load an XDP program, and an
 interface whose driver and MTU allow XDP: on EC2 it was measured with Amazon's own `ena` driver and an MTU of 1500. The
 C driver's sender and receiver must share a thread (`AERON_THREADING_MODE=SHARED_NETWORK`). xdperon's README has the
-build and the variables to set.
+build and the variables to set, and the exporter serves its counters ([`ops.md`](ops.md#xdperons-metrics)).
 
 ## Restart and failover
 
